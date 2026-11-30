@@ -219,6 +219,7 @@ const TOP = {
   all:       { rtb:"all",               trg:"all",           showRtb:true,  showTrg:true  },
   bad_data:  { rtb:"bad_data",          trg:"all",           showRtb:true,  showTrg:false },
   medium:    { rtb:"medium_confidence", trg:"all",           showRtb:true,  showTrg:false },
+  missed:    { rtb:"missed_rtb",        trg:"all",           showRtb:true,  showTrg:false },
   rtb_rules: { rtb:"rule_question",     trg:"all",           showRtb:true,  showTrg:false },
   trg_leads: { rtb:"all",               trg:"lead_question", showRtb:false, showTrg:true  },
   trg_rules: { rtb:"all",               trg:"rule_question", showRtb:false, showTrg:true  }

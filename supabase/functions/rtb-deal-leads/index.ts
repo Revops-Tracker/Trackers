@@ -74,7 +74,7 @@ function icpTier(title: string): number {
   const chief = /\bchief (executive|operating|operations|operational|technology|technical|financial|information|marketing|revenue) officer\b/.test(t) && !/security|data|people|product|compliance/.test(t);
   if (chief || /\b(ceo|coo|cto|cfo|cio|cmo|cro)\b/.test(t) || /\bpresident\b/.test(t) || /\b(co-?)?(owner|founder)\b/.test(t)
     || /\bmanaging partner\b/.test(t)
-    || (/\bvice president\b|\bvp\b/.test(t) && !/\b(vice president|vp)\b[ ,/-]*(of |for )?(software|security|engineering|technology|technical|development|it|information|infrastructure|architecture|product|hr|human|finance|financial|customer|support|service|services|delivery|client|data|network|cloud|systems|solutions)\b/.test(t))
+    || (/\bvice president\b|\bvp\b/.test(t) && !/\b(vice president|vp)\b[ ,/-]*(of |for )?(software|security|engineering|technology|technical|development|it|i t|ucaas|analytics|telecom|voice|information|infrastructure|architecture|product|hr|human|finance|financial|customer|support|service|services|delivery|client|data|network|cloud|systems|solutions)\b/.test(t))
     || (/\bpartner\b/.test(t) && !/channel|alliance|partnership|partner (manager|development|account|success)|account/.test(t))) return 1;
   if (/\b(sales|business development|marketing) (manager|director)\b|\b(manager|director|head) of (sales|business development|marketing)\b|\bmanaging director\b|\bdirector of operations\b|\bhead of sales\b/.test(t)) return 2;
   if (/\boperations manager\b|\bregional manager\b/.test(t)) return 3;
@@ -130,7 +130,9 @@ async function refresh() {
     const list = (byCo.get(String(c.company_id)) ?? []).map((id) => {
       const p = contacts.get(id) ?? {};
       return { id, name: [p.firstname, p.lastname].filter(Boolean).join(" ") || "(no name)", title: p.jobtitle ?? "", tier: icpTier(p.jobtitle ?? ""), bad: String(p.contactrtb_bad_contact ?? "") === "True" };
-    }).filter((x) => x.tier > 0 && !x.bad).sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name)).slice(0, 8).map(({ bad, ...x }) => x);
+    }).filter((x) => x.tier > 0 && !x.bad).sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name))
+      .filter((x, i, a) => a.findIndex((y) => y.name.toLowerCase() === x.name.toLowerCase()) === i)   // duplicate HubSpot records of one person
+      .slice(0, 8).map(({ bad, ...x }) => x);
     rows.push({
       deal_id: String(c.deal_id), company_id: c.company_id, domain: c.domain, company_name: compNames.get(String(c.company_id)) || c.domain,
       deal_name: d.dealname ?? null, bucket: c.bucket, first_hit: c.first_hit, last_hit: c.last_hit, hits: Number(c.hits) || 1,

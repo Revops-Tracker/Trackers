@@ -1428,7 +1428,7 @@ function missedRowHTML(it){
     '<div class="rtb-id"><div class="rtb-name">'+(href ? '<a href="'+href+'" target="_blank" rel="noopener">'+h(co)+'</a>' : h(co))+'</div>' +
     (cleanText(it.domain) ? '<div class="rtb-co">'+h(it.domain)+'</div>' : "") +
     (meta ? '<div class="rtb-meta">'+meta+'</div>' : "") + '</div>' +
-    '<div><div class="rtb-reason">'+h(cleanText(it.reason))+'</div>'+(cleanText(it.note) ? '<div class="rtb-context rtb-soft">'+h(cleanText(it.note).replace(/https?:\/\/\S+/g, "").trim())+'</div>' : "")+'</div>' +
+    '<div><div class="rtb-reason">'+h(cleanText(it.reason))+'</div>'+(cleanText(it.note) ? '<div class="rtb-context rtb-soft">'+h(cleanText(it.note).replace(/HubSpot deal\s+https?:\/\/\S+\s*\.?\s*/g, "").trim())+'</div>' : "")+'</div>' +
     '<div class="rtb-acts">'+acts+'</div>'+errHTML+'</article>';
 }
 function rowHTML(it){
@@ -1534,7 +1534,7 @@ function ruleDoneHTML(it){
 }
 function doneHTML(it){
   if(isMissed(it)){
-    const o = outcomeOf(it), who = cleanText(it.reviewed_by) || "unknown", when = fmtWhen(it.reviewed_at), note = cleanText(it.note).replace(/https?:\/\/\S+/g, "").trim();
+    const o = outcomeOf(it), who = cleanText(it.reviewed_by) || "unknown", when = fmtWhen(it.reviewed_at), note = cleanText(it.note).replace(/HubSpot deal\s+https?:\/\/\S+\s*\.?\s*/g, "").trim();
     return '<div class="rtb-done">'+o.pill+'<div><div class="rtb-done-top">'+companyBits(it)+'</div><div class="rtb-who">'+o.verb+' by '+h(who)+(when ? " · "+h(when) : "")+'</div>'+
       '<div class="rtb-meta">'+typeBadge(it)+'</div>'+(cleanText(it.reason) ? '<div class="rtb-sub">'+h(cleanText(it.reason))+'</div>' : "")+(note ? '<div class="rtb-sub">Note: '+h(note)+'</div>' : "")+'</div></div>';
   }

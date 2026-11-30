@@ -413,6 +413,7 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
 #rtbReview .pill.type-bad{background:color-mix(in srgb,var(--behind) 18%,transparent);color:var(--behind)}
 #rtbReview .pill.type-med{background:color-mix(in srgb,var(--gold) 24%,transparent);color:var(--ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gold) 62%,transparent)}
 #rtbReview .pill.type-rej{background:var(--chip);color:var(--ink)}
+#rtbReview .pill.type-missed{background:color-mix(in srgb,var(--fill) 16%,transparent);color:var(--ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--fill) 45%,transparent)}
 #rtbReview .pill.type-rule{background:color-mix(in srgb,var(--fill) 16%,transparent);color:var(--ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--fill) 45%,transparent)}
 #rtbReview .rtb-filters{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 18px;border-bottom:1px solid var(--line)}
 #rtbReview .rtb-filters button{border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600;line-height:1.3;cursor:pointer}
@@ -1270,6 +1271,13 @@ function isMedium(it){
 function isRule(it){
   return !!(it && it.item_type === "rule_question");
 }
+function isMissed(it){
+  return !!(it && it.item_type === "missed_rtb");
+}
+function dealHref(it){
+  const m = /record\/0-3\/(\d+)/.exec(cleanText(it && it.note));
+  return m ? "https://app.hubspot.com/contacts/" + PORTAL + "/record/0-3/" + m[1] : "";
+}
 function ruleSlug(it){
   const k = cleanText(it && it.lead_key);
   return k.indexOf("rule:") === 0 ? k.slice(5) : k;
@@ -1326,16 +1334,18 @@ function linkedinHTML(it, prominent){
 }
 function typeBadge(it){
   if(isRule(it)) return '<span class="pill type-rule">Rule question</span>';
+  if(isMissed(it)) return '<span class="pill type-missed">Missed RTB hit</span>';
   if(isMedium(it)) return '<span class="pill type-med">Medium confidence · judge fit</span>';
   return '<span class="pill type-bad">Bad data</span>';
 }
 function pendingCounts(){
-  let bad = 0, med = 0, rules = 0;
-  S.pending.forEach(it => { if(isRule(it)) rules++; else if(isMedium(it)) med++; else bad++; });
-  return { bad:bad, med:med, rules:rules };
+  let bad = 0, med = 0, rules = 0, missed = 0;
+  S.pending.forEach(it => { if(isRule(it)) rules++; else if(isMissed(it)) missed++; else if(isMedium(it)) med++; else bad++; });
+  return { bad:bad, med:med, rules:rules, missed:missed };
 }
 function visiblePending(){
-  if(S.filter === "bad_data") return S.pending.filter(it => !isMedium(it) && !isRule(it));
+  if(S.filter === "bad_data") return S.pending.filter(it => !isMedium(it) && !isRule(it) && !isMissed(it));
+  if(S.filter === "missed_rtb") return S.pending.filter(isMissed);
   if(S.filter === "medium_confidence") return S.pending.filter(isMedium);
   if(S.filter === "rule_question") return S.pending.filter(isRule);
   return S.pending.slice();
@@ -1350,6 +1360,7 @@ function setCount(){
   const parts = [];
   if(n.bad) parts.push(n.bad + " bad data");
   if(n.med) parts.push(n.med + " medium");
+  if(n.missed) parts.push(n.missed + " missed RTB");
   if(n.rules) parts.push(n.rules + (n.rules === 1 ? " rule question" : " rule questions"));
   c.textContent = parts.join(" · ");
   c.classList.add("has");
@@ -1391,7 +1402,37 @@ function ruleRowHTML(it){
     '<div><div class="rtb-reason rtb-question'+(question?"":" rtb-soft")+'">'+(question ? h(question) : "No question given")+'</div>'+contextHTML+'</div>' +
     '<div class="rtb-acts">'+acts+'</div>'+errHTML+'</article>';
 }
+function missedRowHTML(it){
+  const id = sid(it.id);
+  const busy = S.busy === id;
+  const err = S.errors[id] || "";
+  const note = S.notes[id] || "";
+  const review = mayReview();
+  const day = fmtDay(it.run_date);
+  const deal = dealHref(it);
+  const co = cleanText(it.company_name) || cleanText(it.domain) || "Unknown company";
+  const href = companyHref(it.company_id);
+  const meta = [queueHTML(it.source_queue), typeBadge(it), day ? '<span>Last hit '+h(day)+'</span>' : "", deal ? '<a class="rtb-li" href="'+h(deal)+'" target="_blank" rel="noopener">Deal ↗</a>' : ""].filter(Boolean).join("");
+  let acts;
+  if(!review){
+    acts = '<div class="rtb-viewtag">View only</div>';
+  }else if(busy){
+    acts = '<input class="rtb-note" value="'+h(note)+'" disabled aria-label="Note">' +
+      '<div class="rtb-saving" role="status"><span class="rtb-spin" aria-hidden="true"></span> Saving…</div>';
+  }else{
+    acts = '<input class="rtb-note" value="'+h(note)+'" placeholder="Note (optional)" aria-label="Note for '+h(co)+'">' +
+      '<div class="rtb-actions"><button class="rtb-btn tick" type="button" data-tick aria-label="Mark '+h(co)+' handled" title="A decision maker is now on the company, or it has been dealt with. Nothing is written to HubSpot.">'+ICON_TICK+'<span>Handled</span></button></div>';
+  }
+  const errHTML = err ? '<div class="rtb-err" role="alert">'+h(err)+'</div>' : "";
+  return '<article class="rtb-row is-rule'+(busy?" is-busy":"")+'" data-id="'+h(id)+'" aria-busy="'+(busy?"true":"false")+'">' +
+    '<div class="rtb-id"><div class="rtb-name">'+(href ? '<a href="'+href+'" target="_blank" rel="noopener">'+h(co)+'</a>' : h(co))+'</div>' +
+    (cleanText(it.domain) ? '<div class="rtb-co">'+h(it.domain)+'</div>' : "") +
+    (meta ? '<div class="rtb-meta">'+meta+'</div>' : "") + '</div>' +
+    '<div><div class="rtb-reason">'+h(cleanText(it.reason))+'</div>'+(cleanText(it.note) ? '<div class="rtb-context rtb-soft">'+h(cleanText(it.note).replace(/https?:\/\/\S+/g, "").trim())+'</div>' : "")+'</div>' +
+    '<div class="rtb-acts">'+acts+'</div>'+errHTML+'</article>';
+}
 function rowHTML(it){
+  if(isMissed(it)) return missedRowHTML(it);
   if(isRule(it)) return ruleRowHTML(it);
   const id = sid(it.id);
   const busy = S.busy === id;
@@ -1456,6 +1497,7 @@ function recentHTML(){
     '<div class="rtb-done-wrap">'+rows+'</div></details>';
 }
 function outcomeOf(it){
+  if(isMissed(it)) return { pill:'<span class="pill good">'+(it.status === "crossed" ? "Skipped" : "Handled")+'</span>', verb:(it.status === "crossed" ? "Skipped" : "Handled") };
   if(isRule(it)){
     if(it.status === "answered") return { pill:'<span class="pill type-rule">Answered</span>', verb:"Answered" };
     const label = cleanText(it.status) || "Decided";
@@ -1491,6 +1533,11 @@ function ruleDoneHTML(it){
     '</div></div>';
 }
 function doneHTML(it){
+  if(isMissed(it)){
+    const o = outcomeOf(it), who = cleanText(it.reviewed_by) || "unknown", when = fmtWhen(it.reviewed_at), note = cleanText(it.note).replace(/https?:\/\/\S+/g, "").trim();
+    return '<div class="rtb-done">'+o.pill+'<div><div class="rtb-done-top">'+companyBits(it)+'</div><div class="rtb-who">'+o.verb+' by '+h(who)+(when ? " · "+h(when) : "")+'</div>'+
+      '<div class="rtb-meta">'+typeBadge(it)+'</div>'+(cleanText(it.reason) ? '<div class="rtb-sub">'+h(cleanText(it.reason))+'</div>' : "")+(note ? '<div class="rtb-sub">Note: '+h(note)+'</div>' : "")+'</div></div>';
+  }
   if(isRule(it)) return ruleDoneHTML(it);
   const out = outcomeOf(it);
   const who = cleanText(it.reviewed_by) || "unknown";
@@ -1512,11 +1559,12 @@ function doneHTML(it){
 function filtersHTML(){
   const opt = (id, label) => '<button type="button" data-filter="'+id+'" aria-pressed="'+(S.filter===id?"true":"false")+'">'+label+'</button>';
   return '<div class="rtb-filters" role="group" aria-label="Filter pending rows">' +
-    opt("all", "All") + opt("bad_data", "Bad data") + opt("medium_confidence", "Medium") + opt("rule_question", "Rules") + "</div>";
+    opt("all", "All") + opt("bad_data", "Bad data") + opt("medium_confidence", "Medium") + opt("missed_rtb", "Missed RTB hits") + opt("rule_question", "Rules") + "</div>";
 }
 function filterEmptyHTML(){
   if(S.filter === "bad_data") return '<div class="rtb-empty"><b>No bad data pending</b><span>Other rows may still be in the queue.</span></div>';
   if(S.filter === "medium_confidence") return '<div class="rtb-empty"><b>No medium-confidence rows pending</b><span>Other rows may still be in the queue.</span></div>';
+  if(S.filter === "missed_rtb") return '<div class="rtb-empty"><b>No missed RTB hits pending</b><span>Every deal-stage RTB hit has a contact on the BDR panel.</span></div>';
   if(S.filter === "rule_question") return '<div class="rtb-empty"><b>No rule questions pending</b><span>Lead rows may still be in the queue.</span></div>';
   return emptyHTML();
 }
@@ -1545,7 +1593,10 @@ function render(){
     }else{
       const rows = visiblePending();
       const rulesOnly = S.filter === "rule_question" || (rows.length > 0 && rows.every(isRule));
-      const cols = rulesOnly
+      const missedOnly = S.filter === "missed_rtb" || (rows.length > 0 && rows.every(isMissed));
+      const cols = missedOnly
+        ? '<div class="rtb-cols" aria-hidden="true"><span>Company</span><span>Why it is here</span><span>Decision</span></div>'
+        : rulesOnly
         ? '<div class="rtb-cols" aria-hidden="true"><span>Rule</span><span>Question</span><span>Answer</span></div>'
         : '<div class="rtb-cols" aria-hidden="true"><span>Lead</span><span>Why it was flagged</span><span>Decision</span></div>';
       main = rows.length
@@ -1587,6 +1638,7 @@ function successMessage(which, j, it){
   if(j && j.unchanged) return "Already decided. Nothing changed.";
   const typeSource = it || (j && j.item) || {};
   if(isRule(typeSource)) return "Answer saved. Nothing was written to HubSpot.";
+  if(isMissed(typeSource)) return "Marked handled. Nothing was written to HubSpot.";
   if(isMedium(typeSource)){
     return which === "tick"
       ? "Confirmed: it will be enriched on the next run"
@@ -1690,7 +1742,7 @@ function boot(){
     const filterBtn = e.target.closest("[data-filter]");
     if(filterBtn){
       const next = filterBtn.getAttribute("data-filter");
-      if(next === "all" || next === "bad_data" || next === "medium_confidence" || next === "rule_question"){
+      if(next === "all" || next === "bad_data" || next === "medium_confidence" || next === "missed_rtb" || next === "rule_question"){
         S.filter = next;
         render();
       }

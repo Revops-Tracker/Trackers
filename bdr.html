@@ -1389,7 +1389,7 @@
     var oldest = open.reduce(function (m, l) { return Math.max(m, rtbDays(l.last_hit, today)); }, 0);
     function contacts(l) {
       return l.contacts.slice(0, 4).map(function (c) {
-        return '<a class="ct" href="' + RTB_HS + '0-1/' + esc(c.id) + '" target="_blank" rel="noopener">' + esc(c.name) + (c.title ? ' <small style="display:inline">' + esc(c.title) + '</small>' : '') + (c.how === 'tvl' ? ' <small style="display:inline">&middot; TVL verified</small>' : c.how === 'both' ? ' <small style="display:inline">&middot; on the deal, TVL verified</small>' : ' <small style="display:inline">&middot; on the deal, not TVL verified</small>') + '</a>';
+        return '<a class="ct" href="' + RTB_HS + '0-1/' + esc(c.id) + '" target="_blank" rel="noopener">' + esc(c.name) + (c.title ? ' <small style="display:inline">' + esc(c.title) + '</small>' : '') + (c.how === 'tvl' ? ' <small style="display:inline">&middot; TVL verified</small>' : c.how === 'both' ? ' <small style="display:inline">&middot; TVL verified</small>' : ' <small style="display:inline">&middot; Deal associated</small>') + '</a>';
       }).join('') + (l.contacts.length > 4 ? '<small>+' + (l.contacts.length - 4) + ' more at the company</small>' : '');
     }
     function row(l, done) {

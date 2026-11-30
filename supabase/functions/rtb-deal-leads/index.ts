@@ -4,8 +4,8 @@
 //   GET  /leads     {ok, leads:[...], recon:{...}, refreshedAt}   any signed-in roster member. Refreshes in the background when stale.
 //   POST /refresh   rebuild the snapshot now (admin / revops, or X-JF-Bot-Key from bad_data_review_bot_keys)
 // Per deal: current HubSpot stage + owner (a closed deal drops out, a deal owned by a non-BDR is kept out of the BDR list),
-// touch after the hit (rtb_hit_stage), and the company's contacts whose title fits the JF TVL ICP (tier 1-3 of the verification
-// skill, matched by pattern). Companies with no ICP-title contact are filed on the Review Panel as item_type missed_rtb.
+// touch after the hit (rtb_hit_stage), and the contacts to call: the contacts associated with the deal, plus the company's
+// contacts with Contact.RTB TVL Due = Done (TVL verified). Companies with neither are filed on the Review Panel as item_type missed_rtb.
 // Read-only against HubSpot.
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -109,10 +109,15 @@ async function refresh() {
     const r = await hs("/crm/v4/associations/companies/contacts/batch/read", { inputs: c.map((id) => ({ id })) });
     for (const x of r.results ?? []) byCo.set(String(x.from?.id), (x.to ?? []).map((t: any) => String(t.toObjectId)));
   }
-  const contactIds = [...new Set([...byCo.values()].flat())];
+  const byDeal = new Map<string, string[]>();
+  for (const c of chunks(cands.map((x) => String(x.deal_id)), 100)) {
+    const r = await hs("/crm/v4/associations/deals/contacts/batch/read", { inputs: c.map((id) => ({ id })) });
+    for (const x of r.results ?? []) byDeal.set(String(x.from?.id), (x.to ?? []).map((t: any) => String(t.toObjectId)));
+  }
+  const contactIds = [...new Set([...byCo.values()].flat(), ...[...byDeal.values()].flat())];
   const contacts = new Map<string, any>();
   for (const c of chunks(contactIds, 100)) {
-    const r = await hs("/crm/v3/objects/contacts/batch/read", { properties: ["firstname", "lastname", "jobtitle", "contactrtb_bad_contact"], inputs: c.map((id) => ({ id })) });
+    const r = await hs("/crm/v3/objects/contacts/batch/read", { properties: ["firstname", "lastname", "jobtitle", "contactrtb_bad_contact", "contacttvl_rtb_due"], inputs: c.map((id) => ({ id })) });
     for (const x of r.results ?? []) contacts.set(String(x.id), x.properties);
   }
   const compNames = new Map<string, string>();
@@ -127,11 +132,17 @@ async function refresh() {
     const stage = String(d.dealstage ?? "");
     const owner = String(d.hubspot_owner_id ?? "");
     const state = !deals.has(String(c.deal_id)) ? "closed" : CLOSED.has(stage) ? "closed" : !BDR_OWNERS[owner] ? "other_owner" : c.touch_at ? "worked" : "open";
-    const list = (byCo.get(String(c.company_id)) ?? []).map((id) => {
+    const src = new Map<string, string>();
+    for (const id of byDeal.get(String(c.deal_id)) ?? []) src.set(id, "deal");
+    for (const id of byCo.get(String(c.company_id)) ?? []) {
+      if (String(contacts.get(id)?.contacttvl_rtb_due ?? "") === "Done") src.set(id, src.has(id) ? "both" : "tvl");
+    }
+    const list = [...src.entries()].map(([id, how]) => {
       const p = contacts.get(id) ?? {};
-      return { id, name: [p.firstname, p.lastname].filter(Boolean).join(" ") || "(no name)", title: p.jobtitle ?? "", tier: icpTier(p.jobtitle ?? ""), bad: String(p.contactrtb_bad_contact ?? "") === "True" };
-    }).filter((x) => x.tier > 0 && !x.bad).sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name))
-      .filter((x, i, a) => a.findIndex((y) => y.name.toLowerCase() === x.name.toLowerCase()) === i)   // duplicate HubSpot records of one person
+      return { id, how, name: [p.firstname, p.lastname].filter(Boolean).join(" ") || "(no name)", title: p.jobtitle ?? "", tier: icpTier(p.jobtitle ?? ""), bad: String(p.contactrtb_bad_contact ?? "") === "True" };
+    }).filter((x) => !x.bad)
+      .sort((a, b) => (a.how === "tvl" ? 1 : 0) - (b.how === "tvl" ? 1 : 0) || (a.tier || 9) - (b.tier || 9) || a.name.localeCompare(b.name))
+      .filter((x, i, a) => a.findIndex((y) => y.name.toLowerCase() === x.name.toLowerCase()) === i)
       .slice(0, 8).map(({ bad, ...x }) => x);
     rows.push({
       deal_id: String(c.deal_id), company_id: c.company_id, domain: c.domain, company_name: compNames.get(String(c.company_id)) || c.domain,
@@ -156,14 +167,22 @@ async function refresh() {
     const add = need.filter((r) => !seen.has("missed:" + r.deal_id)).map((r) => ({
       item_type: "missed_rtb", lead_key: "missed:" + r.deal_id, company_id: r.company_id, company_name: r.company_name, domain: r.domain, source_queue: "20129",
       run_date: r.last_hit, added_by: "rtb-deal-leads",
-      reason: (r.bucket === "missed_deal" ? "Missed meeting" : r.bucket === "stale_deal" ? "Stalled deal" : "Re-engage deal") + " (" + (r.deal_stage_label || "open deal") + ", owner " + (r.owner_name || "?") + ") hit the site on " + r.last_hit + ". No contact at the company fits the JF ICP titles, so it is not on the BDR panel.",
-      note: "HubSpot deal https://app.hubspot.com/contacts/1905790/record/0-3/" + r.deal_id + " . Find or add a decision maker, then tick as handled. Cross = not worth chasing.",
+      reason: (r.bucket === "missed_deal" ? "Missed meeting" : r.bucket === "stale_deal" ? "Stalled deal" : "Re-engage deal") + " (" + (r.deal_stage_label || "open deal") + ", owner " + (r.owner_name || "?") + ") hit the site on " + r.last_hit + ". The deal has no associated contact and the company has no TVL-verified contact, so it is not on the BDR panel.",
+      note: "HubSpot deal https://app.hubspot.com/contacts/1905790/record/0-3/" + r.deal_id + " . Associate a contact to the deal or get one TVL verified, then tick as handled.",
     }));
     if (add.length) { await rest("bad_data_review", { method: "POST", body: JSON.stringify(add) }); filed = add.length; }
   }
+  const okKeys = rows.filter((r) => r.state !== "open" || r.contacts.length).map((r) => "missed:" + r.deal_id);
+  let autoClosed = 0;
+  if (okKeys.length) {
+    const upd = await rest("bad_data_review?item_type=eq.missed_rtb&status=eq.pending&lead_key=in.(" + okKeys.map((k) => '"' + k + '"').join(",") + ")&select=id", {
+      method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ status: "ticked", reviewed_by: "rtb-deal-leads (contact found or deal moved)", reviewed_at: new Date().toISOString() }),
+    });
+    autoClosed = upd?.length ?? 0;
+  }
   const count = (s: string) => rows.filter((r) => r.state === s).length;
   return { candidates: rows.length, open: count("open"), worked: count("worked"), closed: count("closed"), other_owner: count("other_owner"),
-    open_with_contact: rows.filter((r) => r.state === "open" && r.contacts.length).length, open_no_contact: need.length, filed_to_review: filed };
+    open_with_contact: rows.filter((r) => r.state === "open" && r.contacts.length).length, open_no_contact: need.length, filed_to_review: filed, auto_closed: autoClosed };
 }
 function kick() { running ??= refresh().finally(() => { running = null; }); return running; }
 

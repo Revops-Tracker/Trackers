@@ -1389,7 +1389,7 @@
     var oldest = open.reduce(function (m, l) { return Math.max(m, rtbDays(l.last_hit, today)); }, 0);
     function contacts(l) {
       return l.contacts.slice(0, 4).map(function (c) {
-        return '<a class="ct" href="' + RTB_HS + '0-1/' + esc(c.id) + '" target="_blank" rel="noopener">' + esc(c.name) + (c.title ? ' <small style="display:inline">' + esc(c.title) + '</small>' : '') + '</a>';
+        return '<a class="ct" href="' + RTB_HS + '0-1/' + esc(c.id) + '" target="_blank" rel="noopener">' + esc(c.name) + (c.title ? ' <small style="display:inline">' + esc(c.title) + '</small>' : '') + (c.how === 'tvl' ? ' <small style="display:inline">&middot; TVL verified</small>' : c.how === 'both' ? ' <small style="display:inline">&middot; on the deal, TVL verified</small>' : '') + '</a>';
       }).join('') + (l.contacts.length > 4 ? '<small>+' + (l.contacts.length - 4) + ' more at the company</small>' : '');
     }
     function row(l, done) {
@@ -1402,7 +1402,7 @@
         + '<div>' + esc(RTB_WHY[l.bucket] || 'Deal stage') + '<small>Hit ' + shortDate(parse(l.last_hit)) + (l.hits > 1 ? ' (' + l.hits + ' hits)' : '') + '</small></div>'
         + '<div>' + contacts(l) + '</div><div>' + after + '</div></div>';
     }
-    var head = '<div class="rtbp-row hd"><div>Company and deal</div><div>Why it is here</div><div>Contacts (JF ICP titles)</div><div>After the hit</div></div>';
+    var head = '<div class="rtbp-row hd"><div>Company and deal</div><div>Why it is here</div><div>Contacts (on the deal or TVL verified)</div><div>After the hit</div></div>';
     var tiles = '<div class="statusbar" style="margin:12px 0 4px">'
       + '<div class="stat"><div class="k">To work</div><div class="v">' + open.length + '</div><div class="sub">no touch since the hit</div></div>'
       + '<div class="stat"><div class="k">Oldest hit</div><div class="v">' + (open.length ? oldest + 'd' : '&mdash;') + '</div><div class="sub">still untouched</div></div>'
@@ -1412,7 +1412,7 @@
       + (rtbErr ? '<p class="hint" style="color:#B3261E">Could not refresh: ' + esc(rtbErr) + '</p>' : '') + tiles
       + (open.length ? head + open.map(function (l) { return row(l, false); }).join('') : '<p class="hint">Nothing waiting. Every deal-stage RTB hit has been touched.</p>')
       + (worked.length ? '<details style="margin-top:14px"><summary class="hint" style="cursor:pointer">Already worked (' + worked.length + ')</summary>' + head + worked.map(function (l) { return row(l, true); }).join('') + '</details>' : '')
-      + '<p class="hint">Leads whose company has no decision-maker contact are on the RevOps L10 Review Panel under Missed RTB hits.</p></div>';
+      + '<p class="hint">Leads with no contact on the deal and none TVL verified are on the RevOps L10 Review Panel under Missed RTB hits.</p></div>';
   }
 
   function renderOdds(host, mode, who) {

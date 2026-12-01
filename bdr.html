@@ -1417,7 +1417,8 @@
     var worked = all.filter(function (l) { return l.state === 'worked'; });
     var snoozed = all.filter(function (l) { return l.state === 'snoozed'; });
     var sort = function (a, b) { return a.last_hit < b.last_hit ? 1 : a.last_hit > b.last_hit ? -1 : 0; };
-    open.sort(function (a, b) { return (b.back_from_snooze ? 1 : 0) - (a.back_from_snooze ? 1 : 0) || sort(b, a); }); worked.sort(sort);
+    // newest hit first (12-01 Vianney: reps shouldn't have to scroll); leads back from a snooze stay on top
+    open.sort(function (a, b) { return (b.back_from_snooze ? 1 : 0) - (a.back_from_snooze ? 1 : 0) || sort(a, b); }); worked.sort(sort);
     snoozed.sort(function (a, b) { return a.snooze.until < b.snooze.until ? -1 : 1; });
     function snzForm(l) {
       return '<details class="rtbp-snz" style="margin-top:6px"><summary>Snooze&hellip;</summary>'

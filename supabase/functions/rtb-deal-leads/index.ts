@@ -7,13 +7,20 @@
 // touch after the hit (rtb_hit_stage), and the contacts to call: the contacts associated with the deal, plus the company's
 // contacts with Contact.RTB TVL Due = Done (TVL verified). Companies with neither are filed on the Review Panel as item_type missed_rtb.
 // Read-only against HubSpot.
+// 12-01 (Vianney): a deal leaves the list for good once its stage differs from the stage on the latest hit day ("moved")
+// or a meeting was booked on the company after that hit ("booked"). Worked = a touch after the LATEST hit, read live from
+// the company's Last Contacted on every refresh (no 60-day limit, no wait for the 7:45 feed). Snapshot refreshes after 10 min.
+//   POST /snooze {deal_id, days 1-180, reason}  /unsnooze {deal_id}  (signed-in roster member; table rtb_deal_snooze).
+//   An active snooze hides the deal (state snoozed); when it ends the deal is back as open unless touched since.
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SRK = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const HS_TOKEN = Deno.env.get("Revops CRM Hygiene") ?? Deno.env.get("HUBSPOT_TOKEN") ?? "";
 const HS = "https://api.hubapi.com";
 const SINCE = "2026-08-17";
-const STALE_MS = 3 * 3600 * 1000;
+const STALE_MS = 10 * 60 * 1000;
+// calendar day in Toronto (hit dates are Toronto days)
+const etDay = (v: unknown) => { const t = Date.parse(String(v ?? "")); return isNaN(t) ? null : new Date(t).toLocaleDateString("en-CA", { timeZone: "America/Toronto" }); };
 const BDR_OWNERS: Record<string, string> = { "93657006": "Issa Hattar", "186687854": "Brandon Cameron" };
 const OWNER_NAMES: Record<string, string> = { ...BDR_OWNERS, "42864102": "Dipen Mistry" };
 const CLOSED = new Set(["closedwon", "closedlost", "1287894110", "1287894111", "138122", "138123", "1244474161", "1287894099", "1448429622"]);
@@ -121,9 +128,16 @@ async function refresh() {
     for (const x of r.results ?? []) contacts.set(String(x.id), x.properties);
   }
   const compNames = new Map<string, string>();
+  const comps = new Map<string, any>();
   for (const c of chunks(companyIds, 100)) {
-    const r = await hs("/crm/v3/objects/companies/batch/read", { properties: ["name"], inputs: c.map((id) => ({ id })) });
-    for (const x of r.results ?? []) compNames.set(String(x.id), x.properties?.name ?? "");
+    const r = await hs("/crm/v3/objects/companies/batch/read", { properties: ["name", "notes_last_contacted", "hs_last_logged_call_date", "hs_last_booked_meeting_date"], inputs: c.map((id) => ({ id })) });
+    for (const x of r.results ?? []) { compNames.set(String(x.id), x.properties?.name ?? ""); comps.set(String(x.id), x.properties ?? {}); }
+  }
+  // deal stage on each hit day (rtb_hit_stage), to spot a deal that has moved since its latest hit
+  const hitStage = new Map<string, string>();
+  for (const c of chunks(cands.map((x) => String(x.deal_id)), 100)) {
+    const r: any[] = await rest("rtb_hit_stage?select=deal_id,hit_date,deal_stage&deal_id=in.(" + c.map((id) => '"' + id + '"').join(",") + ")") ?? [];
+    for (const h of r) hitStage.set(String(h.deal_id) + "|" + h.hit_date, String(h.deal_stage ?? ""));
   }
 
   const rows: any[] = [];
@@ -131,7 +145,21 @@ async function refresh() {
     const d = deals.get(String(c.deal_id)) ?? {};
     const stage = String(d.dealstage ?? "");
     const owner = String(d.hubspot_owner_id ?? "");
-    const state = !deals.has(String(c.deal_id)) ? "closed" : CLOSED.has(stage) ? "closed" : !BDR_OWNERS[owner] ? "other_owner" : c.touch_at ? "worked" : "open";
+    const co = comps.get(String(c.company_id)) ?? {};
+    const lastHit = String(c.last_hit);
+    const hitDayStage = hitStage.get(String(c.deal_id) + "|" + lastHit) ?? "";
+    const moved = !!(hitDayStage && stage && stage !== hitDayStage);
+    const booked = (etDay(co.hs_last_booked_meeting_date) ?? "") > lastHit;
+    // touch after the latest hit: the feed's touch (if on/after the latest hit day), else the company's Last Contacted
+    let touchAt = c.touch_at && (etDay(c.touch_at) ?? "") >= lastHit ? c.touch_at : null;
+    let touchType = touchAt ? c.touch_type : null, touchBy = touchAt ? c.touch_by : null;
+    if (!touchAt && (etDay(co.notes_last_contacted) ?? "") >= lastHit) {
+      touchAt = new Date(Date.parse(co.notes_last_contacted)).toISOString();
+      touchType = co.hs_last_logged_call_date && co.hs_last_logged_call_date === co.notes_last_contacted ? "call" : "contact";
+      touchBy = null;
+    }
+    const state = !deals.has(String(c.deal_id)) ? "closed" : CLOSED.has(stage) ? "closed" : !BDR_OWNERS[owner] ? "other_owner"
+      : booked ? "booked" : moved ? "moved" : touchAt ? "worked" : "open";
     const src = new Map<string, string>();
     for (const id of byDeal.get(String(c.deal_id)) ?? []) src.set(id, "deal");
     for (const id of byCo.get(String(c.company_id)) ?? []) {
@@ -148,7 +176,7 @@ async function refresh() {
       deal_id: String(c.deal_id), company_id: c.company_id, domain: c.domain, company_name: compNames.get(String(c.company_id)) || c.domain,
       deal_name: d.dealname ?? null, bucket: c.bucket, first_hit: c.first_hit, last_hit: c.last_hit, hits: Number(c.hits) || 1,
       deal_stage: stage || null, deal_stage_label: STAGE_LABEL[stage] ?? stage, owner_id: owner || null, owner_name: OWNER_NAMES[owner] ?? (owner || null),
-      last_contacted: day(d.notes_last_contacted), touch_at: c.touch_at, touch_type: c.touch_type, touch_by: c.touch_by,
+      last_contacted: day(d.notes_last_contacted), touch_at: touchAt, touch_type: touchType, touch_by: touchBy,
       state, contacts: list, refreshed_at: new Date().toISOString(),
     });
   }
@@ -181,7 +209,7 @@ async function refresh() {
     autoClosed = upd?.length ?? 0;
   }
   const count = (s: string) => rows.filter((r) => r.state === s).length;
-  return { candidates: rows.length, open: count("open"), worked: count("worked"), closed: count("closed"), other_owner: count("other_owner"),
+  return { candidates: rows.length, open: count("open"), worked: count("worked"), closed: count("closed"), other_owner: count("other_owner"), moved: count("moved"), booked: count("booked"),
     open_with_contact: rows.filter((r) => r.state === "open" && r.contacts.length).length, open_no_contact: need.length, filed_to_review: filed, auto_closed: autoClosed };
 }
 function kick() { running ??= refresh().finally(() => { running = null; }); return running; }
@@ -197,14 +225,46 @@ Deno.serve(async (req) => {
       if (!bot && !(me!.role === "admin" || me!.access.includes("revops"))) return json(req, { ok: false, error: "no access to refresh" }, 403);
       return json(req, { ok: true, ...(await kick() as object) });
     }
+    // snooze: a BDR hides a deal for N days (any signed-in roster member; recorded by email)
+    if ((sub === "/snooze" || sub === "/unsnooze") && req.method === "POST") {
+      if (!me) return json(req, { ok: false, error: "sign in to snooze" }, 403);
+      const b = await req.json().catch(() => ({}));
+      const dealId = String(b.deal_id ?? "").trim();
+      if (!/^\d+$/.test(dealId)) return json(req, { ok: false, error: "bad deal_id" }, 400);
+      if (sub === "/unsnooze") { await rest("rtb_deal_snooze?deal_id=eq." + dealId, { method: "DELETE" }); return json(req, { ok: true }); }
+      const days = Math.round(Number(b.days));
+      if (!(days >= 1 && days <= 180)) return json(req, { ok: false, error: "days must be 1-180" }, 400);
+      const until = new Date(Date.now() + days * 864e5).toLocaleDateString("en-CA", { timeZone: "America/Toronto" });
+      await rest("rtb_deal_snooze?on_conflict=deal_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({ deal_id: dealId, snoozed_until: until, reason: String(b.reason ?? "").trim().slice(0, 300) || null, snoozed_by: me.email, snoozed_at: new Date().toISOString() }) });
+      return json(req, { ok: true, snoozed_until: until });
+    }
     if (sub === "/leads" && req.method === "GET") {
       let rows: any[] = await rest("rtb_deal_leads?select=*&order=last_hit.desc&limit=1000") ?? [];
       const newest = rows.reduce((m, r) => Math.max(m, Date.parse(r.refreshed_at)), 0);
       if (!rows.length) { await kick(); rows = await rest("rtb_deal_leads?select=*&order=last_hit.desc&limit=1000") ?? []; }
-      else if (Date.now() - newest > STALE_MS) { (globalThis as any).EdgeRuntime?.waitUntil?.(kick().catch((e) => console.error("refresh", e))); }
+      else if (Date.now() - newest > STALE_MS) {
+        // stale: refresh now so a BDR sees today's calls; give up waiting after 12 s and serve the old snapshot
+        const p = kick().catch((e) => { console.error("refresh", e); });
+        (globalThis as any).EdgeRuntime?.waitUntil?.(p);
+        const done = await Promise.race([p.then(() => true), new Promise((r) => setTimeout(() => r(false), 12000))]);
+        if (done) rows = await rest("rtb_deal_leads?select=*&order=last_hit.desc&limit=1000") ?? rows;
+      }
+      // snoozes: active -> "snoozed"; ended -> back on the list as open unless touched since the snooze ended
+      const snz: any[] = await rest("rtb_deal_snooze?select=*") ?? [];
+      const sBy = new Map(snz.map((s) => [String(s.deal_id), s]));
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Toronto" });
+      rows = rows.map((r) => {
+        const s = sBy.get(String(r.deal_id));
+        if (!s || (r.state !== "open" && r.state !== "worked")) return r;
+        const snooze = { until: s.snoozed_until, reason: s.reason, by: s.snoozed_by, at: s.snoozed_at };
+        if (s.snoozed_until > today) return { ...r, state: "snoozed", snooze };
+        const touchedSince = r.touch_at && (etDay(r.touch_at) ?? "") >= s.snoozed_until;
+        return { ...r, state: touchedSince ? "worked" : "open", back_from_snooze: touchedSince ? null : s.snoozed_until, snooze };
+      });
       const by = (s: string) => rows.filter((r) => r.state === s).length;
-      return json(req, { ok: true, leads: rows.filter((r) => r.state === "open" || r.state === "worked"),
-        recon: { candidates: rows.length, open: by("open"), worked: by("worked"), closed: by("closed"), other_owner: by("other_owner"), open_no_contact: rows.filter((r) => r.state === "open" && !(r.contacts ?? []).length).length },
+      return json(req, { ok: true, leads: rows.filter((r) => r.state === "open" || r.state === "worked" || r.state === "snoozed"),
+        recon: { candidates: rows.length, open: by("open"), worked: by("worked"), snoozed: by("snoozed"), closed: by("closed"), other_owner: by("other_owner"), moved: by("moved"), booked: by("booked"), open_no_contact: rows.filter((r) => r.state === "open" && !(r.contacts ?? []).length).length },
         refreshedAt: rows.length ? new Date(Math.max(...rows.map((r) => Date.parse(r.refreshed_at)))).toISOString() : null });
     }
     return json(req, { ok: false, error: "not found" }, 404);

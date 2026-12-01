@@ -1400,7 +1400,7 @@
     } else if (act === 'unsnooze') {
       b.disabled = true; b.textContent = 'Saving…';
       rtbPost('/unsnooze', { deal_id: id })
-        .then(function () { l.state = l.prev_state || (l.touch_at ? 'worked' : 'open'); l.snooze = null; rtbErr = ''; render(); })
+        .then(function () { l.state = 'open'; l.snooze = null; rtbErr = ''; render(); })
         .catch(function (err) { rtbErr = 'Unsnooze failed: ' + err.message; render(); });
     }
   }
@@ -1414,11 +1414,15 @@
     var all = rtb.leads.filter(function (l) { return mode === 'rep' ? first(l.owner_name) === first(who) : true; });
     var today = iso(new Date());
     var open = all.filter(function (l) { return l.state === 'open' && l.contacts.length; });
-    var worked = all.filter(function (l) { return l.state === 'worked'; });
+    // 12-01 (Vianney): no "worked" list. A lead stays here until booked / stage moved / final call outcome / snoozed;
+    // the row shows the BDR's own calls since the hit. done_this_week = left the list this week (for the count).
+    var done = all.filter(function (l) { return l.done_this_week; });
     var snoozed = all.filter(function (l) { return l.state === 'snoozed'; });
     var sort = function (a, b) { return a.last_hit < b.last_hit ? 1 : a.last_hit > b.last_hit ? -1 : 0; };
     // newest hit first (12-01 Vianney: reps shouldn't have to scroll); leads back from a snooze stay on top
-    open.sort(function (a, b) { return (b.back_from_snooze ? 1 : 0) - (a.back_from_snooze ? 1 : 0) || sort(a, b); }); worked.sort(sort);
+    open.sort(function (a, b) { return (b.back_from_snooze ? 1 : 0) - (a.back_from_snooze ? 1 : 0) || sort(a, b); });
+    done.sort(function (a, b) { return a.done_at < b.done_at ? 1 : -1; });
+    var uncalled = open.filter(function (l) { return !l.attempts; });
     snoozed.sort(function (a, b) { return a.snooze.until < b.snooze.until ? -1 : 1; });
     function snzForm(l) {
       return '<details class="rtbp-snz" style="margin-top:6px"><summary>Snooze&hellip;</summary>'
@@ -1427,23 +1431,27 @@
         + '</select><input type="text" maxlength="300" placeholder="Why (e.g. call back in Q1)" aria-label="Snooze reason" style="flex:1;min-width:120px">'
         + '<button type="button" class="btn" data-rtb="snooze" data-id="' + esc(l.deal_id) + '">Snooze</button></div></details>';
     }
-    var oldest = open.reduce(function (m, l) { return Math.max(m, rtbDays(l.last_hit, today)); }, 0);
     function contacts(l) {
       return l.contacts.slice(0, 4).map(function (c) {
-        return '<a class="ct" href="' + RTB_HS + '0-1/' + esc(c.id) + '" target="_blank" rel="noopener">' + esc(c.name) + (c.title ? ' <small style="display:inline">' + esc(c.title) + '</small>' : '') + (c.how === 'tvl' ? ' <small style="display:inline">&middot; TVL verified</small>' : c.how === 'both' ? ' <small style="display:inline">&middot; TVL verified</small>' : ' <small style="display:inline">&middot; Deal associated</small>') + '</a>';
+        return '<a class="ct" href="' + RTB_HS + '0-1/' + esc(c.id) + '" target="_blank" rel="noopener">' + esc(c.name) + (c.title ? ' <small style="display:inline">' + esc(c.title) + '</small>' : '') + (c.how === 'tvl' ? ' <small style="display:inline">&middot; TVL verified</small>' : c.how === 'both' ? ' <small style="display:inline">&middot; TVL verified</small>' : ' <small style="display:inline">&middot; Deal associated</small>') + (c.flagged ? ' <small style="display:inline;color:#B3261E">&middot; flagged by TVL, check they are still there</small>' : '') + '</a>';
       }).join('') + (l.contacts.length > 4 ? '<small>+' + (l.contacts.length - 4) + ' more at the company</small>' : '');
     }
-    function row(l, done) {
+    function calls(l) {
       var age = rtbDays(l.last_hit, today);
+      if (!l.attempts) return '<span class="rtbp-tag ' + (age >= 3 ? 'late' : '') + '">No call yet</span><small>' + age + ' day' + (age === 1 ? '' : 's') + ' since the hit</small>';
+      var since = rtbDays(iso(new Date(l.last_attempt_at)), today);
+      return '<span class="rtbp-tag">' + l.attempts + ' call' + (l.attempts === 1 ? '' : 's') + (l.connects ? ', ' + l.connects + ' connected' : ', no connect yet') + '</span>'
+        + '<small>Last: ' + esc(l.last_outcome || 'call') + ', ' + (since === 0 ? 'today' : since === 1 ? 'yesterday' : since + ' days ago') + '</small>';
+    }
+    function row(l, isDone) {
       var after = l.state === 'snoozed'
         ? '<span class="rtbp-tag">Snoozed until ' + shortDate(parse(l.snooze.until)) + '</span>' + (l.snooze.reason ? '<small>' + esc(l.snooze.reason) + '</small>' : '')
-          + '<small>by ' + esc(String(l.snooze.by || '').split('@')[0]) + '</small><button type="button" class="btn" style="margin-top:6px" data-rtb="unsnooze" data-id="' + esc(l.deal_id) + '">Unsnooze</button>'
-        : (done
-          ? '<span class="rtbp-tag ok">Worked</span><small>' + esc(l.touch_type || 'touch') + (l.touch_by ? ' by ' + esc(l.touch_by) : '') + '</small>'
-          : l.back_from_snooze
+          + '<small>by ' + (l.snooze.by === 'auto' ? 'the tracker (no connect)' : esc(String(l.snooze.by || '').split('@')[0])) + '</small><button type="button" class="btn" style="margin-top:6px" data-rtb="unsnooze" data-id="' + esc(l.deal_id) + '">Unsnooze</button>'
+        : (isDone
+          ? '<span class="rtbp-tag ok">' + esc(l.done_reason || 'Done') + '</span><small>' + (l.done_at ? shortDate(parse(iso(new Date(l.done_at)))) : '') + (l.attempts ? ' &middot; ' + l.attempts + ' call' + (l.attempts === 1 ? '' : 's') : '') + '</small>'
+          : (l.back_from_snooze
             ? '<span class="rtbp-tag late">Back from snooze</span><small>Snoozed until ' + shortDate(parse(l.back_from_snooze)) + (l.snooze && l.snooze.reason ? ': ' + esc(l.snooze.reason) : '') + '</small>'
-            : '<span class="rtbp-tag ' + (age >= 3 ? 'late' : '') + '">No touch yet</span><small>' + age + ' day' + (age === 1 ? '' : 's') + ' since the hit</small>')
-          + snzForm(l);
+            : '') + calls(l) + snzForm(l));
       return '<div class="rtbp-row"><div><a href="' + RTB_HS + (/^co:/.test(l.deal_id) ? '0-2/' + esc(l.company_id) : '0-3/' + esc(l.deal_id)) + '" target="_blank" rel="noopener" style="font-weight:600">' + esc(l.company_name || l.domain) + '</a>'
         + '<small>' + esc(l.deal_stage_label || '') + ' &middot; <a href="' + RTB_HS + '0-2/' + esc(l.company_id) + '" target="_blank" rel="noopener">Company</a>' + (mode === 'team' && l.owner_name ? ' &middot; ' + esc(l.owner_name.split(' ')[0]) : '') + '</small></div>'
         + '<div>' + esc(RTB_WHY[l.bucket] || 'Deal stage') + '<small>Hit ' + shortDate(parse(l.last_hit)) + (l.hits > 1 ? ' (' + l.hits + ' hits)' : '') + '</small>'
@@ -1452,15 +1460,15 @@
     }
     var head = '<div class="rtbp-row hd"><div>Company and deal</div><div>Why it is here</div><div>Contacts (on the deal or TVL verified)</div><div>After the hit</div></div>';
     var tiles = '<div class="statusbar" style="margin:12px 0 4px">'
-      + '<div class="stat"><div class="k">To work</div><div class="v">' + open.length + '</div><div class="sub">no touch since the hit</div></div>'
-      + '<div class="stat"><div class="k">Oldest hit</div><div class="v">' + (open.length ? oldest + 'd' : '&mdash;') + '</div><div class="sub">still untouched</div></div>'
-      + '<div class="stat"><div class="k">Already worked</div><div class="v">' + worked.length + '</div><div class="sub">touched after the hit</div></div>'
+      + '<div class="stat"><div class="k">To work</div><div class="v">' + open.length + '</div><div class="sub">until booked, moved or ruled out</div></div>'
+      + '<div class="stat"><div class="k">No call yet</div><div class="v">' + uncalled.length + '</div><div class="sub">not called since the hit</div></div>'
+      + '<div class="stat"><div class="k">Done this week</div><div class="v">' + done.length + '</div><div class="sub">booked, moved or ruled out</div></div>'
       + '<div class="stat"><div class="k">Snoozed</div><div class="v">' + snoozed.length + '</div><div class="sub">back on the list when it ends</div></div></div>';
     v.innerHTML = '<div class="card"><h2 style="margin:0 0 4px">RTB leads</h2>'
-      + '<p class="hint" style="margin:0">Every RTB hit routed to a BDR. New companies, lost deals and Long Term Pipeline (last 30 days) show once their contacts are uploaded. Reschedule Needed and Proposal No-Show show after 24 hours in that stage. Deals stalled 45+ days with no stage change: talk to the AE first (they get a heads-up too). A lead leaves when its stage changes, a meeting is booked or the deal closes. A call or email after the latest hit marks it worked.</p>'
+      + '<p class="hint" style="margin:0">Every RTB hit routed to a BDR. New companies, lost deals and Long Term Pipeline (last 30 days) show once their contacts are uploaded. Reschedule Needed and Proposal No-Show show after 24 hours in that stage. Deals stalled 45+ days with no stage change: talk to the AE first (they get a heads-up too). A lead stays here until a meeting is booked, the deal stage changes or closes, or a call is logged as Not Interested, Not In Swimlane, Do Not Contact or CST Pipeline. Snooze it if they asked to be called later. After 6 of your calls over 14+ days with no connect it snoozes itself for 30 days.</p>'
       + (rtbErr ? '<p class="hint" style="color:#B3261E">Could not refresh: ' + esc(rtbErr) + '</p>' : '') + tiles
-      + (open.length ? head + open.map(function (l) { return row(l, false); }).join('') : '<p class="hint">Nothing waiting. Every deal-stage RTB hit has been touched.</p>')
-      + (worked.length ? '<details style="margin-top:14px"><summary class="hint" style="cursor:pointer">Already worked (' + worked.length + ')</summary>' + head + worked.map(function (l) { return row(l, true); }).join('') + '</details>' : '')
+      + (open.length ? head + open.map(function (l) { return row(l, false); }).join('') : '<p class="hint">Nothing waiting.</p>')
+      + (done.length ? '<details style="margin-top:14px"><summary class="hint" style="cursor:pointer">Done this week (' + done.length + ')</summary>' + head + done.map(function (l) { return row(l, true); }).join('') + '</details>' : '')
       + (snoozed.length ? '<details style="margin-top:14px"><summary class="hint" style="cursor:pointer">Snoozed (' + snoozed.length + ')</summary>' + head + snoozed.map(function (l) { return row(l, false); }).join('') + '</details>' : '')
       + '<p class="hint">Leads with no contact on the deal and none TVL verified are on the RevOps L10 Review Panel under Missed RTB hits.</p></div>';
   }

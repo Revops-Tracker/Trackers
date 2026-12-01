@@ -1364,7 +1364,7 @@
   // ---- RTB deal-stage leads: hits that came in while the company had a missed / stalled / re-engage deal ----
   var rtb = null, rtbErr = '', rtbLoading = false;
   var RTB_HS = 'https://app.hubspot.com/contacts/1905790/record/';
-  var RTB_WHY = { missed_deal: 'Missed meeting', stale_deal: 'Stalled 45+ days' };
+  var RTB_WHY = { missed_deal: 'Missed meeting', stale_deal: 'Stalled 45+ days', lost_deal: 'Lost deal, re-engage', long_term: 'Long Term Pipeline', net_new: 'New company' };
   function rtbLoad() {
     if (rtbLoading) return;
     rtbLoading = true;
@@ -1409,7 +1409,7 @@
     v.style.marginTop = '20px';
     host.appendChild(v);
     v.addEventListener('click', rtbClick);
-    if (!rtb) { v.innerHTML = '<div class="card"><h2 style="margin:0 0 6px">RTB deal-stage leads</h2><p class="hint">Loading&hellip;</p></div>'; rtbLoad(); return; }
+    if (!rtb) { v.innerHTML = '<div class="card"><h2 style="margin:0 0 6px">RTB leads</h2><p class="hint">Loading&hellip;</p></div>'; rtbLoad(); return; }
     var first = function (n) { return String(n || '').split(' ')[0].toLowerCase(); };
     var all = rtb.leads.filter(function (l) { return mode === 'rep' ? first(l.owner_name) === first(who) : true; });
     var today = iso(new Date());
@@ -1443,7 +1443,7 @@
             ? '<span class="rtbp-tag late">Back from snooze</span><small>Snoozed until ' + shortDate(parse(l.back_from_snooze)) + (l.snooze && l.snooze.reason ? ': ' + esc(l.snooze.reason) : '') + '</small>'
             : '<span class="rtbp-tag ' + (age >= 3 ? 'late' : '') + '">No touch yet</span><small>' + age + ' day' + (age === 1 ? '' : 's') + ' since the hit</small>')
           + snzForm(l);
-      return '<div class="rtbp-row"><div><a href="' + RTB_HS + '0-3/' + esc(l.deal_id) + '" target="_blank" rel="noopener" style="font-weight:600">' + esc(l.company_name || l.domain) + '</a>'
+      return '<div class="rtbp-row"><div><a href="' + RTB_HS + (/^co:/.test(l.deal_id) ? '0-2/' + esc(l.company_id) : '0-3/' + esc(l.deal_id)) + '" target="_blank" rel="noopener" style="font-weight:600">' + esc(l.company_name || l.domain) + '</a>'
         + '<small>' + esc(l.deal_stage_label || '') + ' &middot; <a href="' + RTB_HS + '0-2/' + esc(l.company_id) + '" target="_blank" rel="noopener">Company</a>' + (mode === 'team' && l.owner_name ? ' &middot; ' + esc(l.owner_name.split(' ')[0]) : '') + '</small></div>'
         + '<div>' + esc(RTB_WHY[l.bucket] || 'Deal stage') + '<small>Hit ' + shortDate(parse(l.last_hit)) + (l.hits > 1 ? ' (' + l.hits + ' hits)' : '') + '</small>'
         + (l.bucket === 'stale_deal' && l.ae_name ? '<span class="rtbp-tag" style="margin-top:4px">Talk to ' + esc(String(l.ae_name).split(' ')[0]) + ' first</span>' : '') + '</div>'
@@ -1455,8 +1455,8 @@
       + '<div class="stat"><div class="k">Oldest hit</div><div class="v">' + (open.length ? oldest + 'd' : '&mdash;') + '</div><div class="sub">still untouched</div></div>'
       + '<div class="stat"><div class="k">Already worked</div><div class="v">' + worked.length + '</div><div class="sub">touched after the hit</div></div>'
       + '<div class="stat"><div class="k">Snoozed</div><div class="v">' + snoozed.length + '</div><div class="sub">back on the list when it ends</div></div></div>';
-    v.innerHTML = '<div class="card"><h2 style="margin:0 0 4px">RTB deal-stage leads</h2>'
-      + '<p class="hint" style="margin:0">Companies that hit the site while their deal was in Reschedule Needed or Proposal No-Show (shown after 24 hours in that stage), or stalled with no stage change for 45+ days (talk to the AE first; they get a heads-up too). The deal leaves this list when its stage changes, a meeting is booked or it closes. A call or email after the latest hit marks it worked.</p>'
+    v.innerHTML = '<div class="card"><h2 style="margin:0 0 4px">RTB leads</h2>'
+      + '<p class="hint" style="margin:0">Every RTB hit routed to a BDR. New companies, lost deals and Long Term Pipeline (last 30 days) show once their contacts are uploaded. Reschedule Needed and Proposal No-Show show after 24 hours in that stage. Deals stalled 45+ days with no stage change: talk to the AE first (they get a heads-up too). A lead leaves when its stage changes, a meeting is booked or the deal closes. A call or email after the latest hit marks it worked.</p>'
       + (rtbErr ? '<p class="hint" style="color:#B3261E">Could not refresh: ' + esc(rtbErr) + '</p>' : '') + tiles
       + (open.length ? head + open.map(function (l) { return row(l, false); }).join('') : '<p class="hint">Nothing waiting. Every deal-stage RTB hit has been touched.</p>')
       + (worked.length ? '<details style="margin-top:14px"><summary class="hint" style="cursor:pointer">Already worked (' + worked.length + ')</summary>' + head + worked.map(function (l) { return row(l, true); }).join('') + '</details>' : '')

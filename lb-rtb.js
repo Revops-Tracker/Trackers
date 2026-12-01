@@ -10,7 +10,7 @@
    Loaded only on the Sales L10 (reporting.html). Rows sit in the Scorecard on the "Whole team" view. */
 const RTB_FROM = "2026-08-17";
 const RTB_SEG = {5:"Core site", 4:"Paid lander", 3:"City page", 2:"CST site", 1:"Page unknown"};
-const RTB_STAGE = {net_new:"Net new (not in HubSpot)", crm_no_deal:"In HubSpot, no deal", lost_deal:"Lost deal (reactivation)", stale_deal:"Stalled deal (past the live window)", long_term:"Long Term Pipeline deal",
+const RTB_STAGE = {net_new:"Net new (not in HubSpot)", crm_no_deal:"In HubSpot, no deal", lost_deal:"Lost deal (reactivation)", old_lost:"Lost deal 6+ months ago (new RTB lead)", stale_deal:"Stalled deal (past the live window)", long_term:"Long Term Pipeline deal",
   missed_deal:"Missed meeting (Reschedule / Proposal No-Show)", reengage_deal:"Re-engage deal (historical)", dq_deal:"DQ'd deal",
   live_deal:"Live deal (with the AE)", client:"Client", error:"Not checked yet", "":"Not checked yet"};
 const RTB_CLASS = {msp:"MSP", non:"Not an MSP", client:"Client", unclear:"Unclear", "":"Not classified"};
@@ -61,7 +61,7 @@ function scRtb(view, p){
   const later = (dom, k, from) => ((state.rtb.down.get(dom)||{})[k]||[]).filter(d=>d>=from);
   const tvl = msp.filter(c=>later(c.dom, "t", c.first).length), con = jf.filter(c=>later(c.dom, "c", c.first).length);
   // hit -> booked: MSPs that weren't a live deal, a client or DQ'd on the hit day; a new book within 90 days after the first hit in the period
-  const open = msp.filter(c=>["net_new","crm_no_deal","lost_deal","stale_deal","long_term","missed_deal","reengage_deal"].includes(c.stage));
+  const open = msp.filter(c=>["net_new","crm_no_deal","lost_deal","old_lost","stale_deal","long_term","missed_deal","reengage_deal"].includes(c.stage));
   const bk = open.filter(c=>(state.rtb.books.get(c.dom)||[]).some(b=>b.d>=c.first && (Date.parse(b.d)-Date.parse(c.first))/864e5 <= RTB_DAYS));
   const vis = rtbVisitors(p, "all");
   return {
@@ -91,6 +91,7 @@ const SC_RTB_ROWS = [
   {id:"rs1", rtb:true, list:"st:net_new", label:"MSP · net new (not in HubSpot)", tip:"Where the MSP stood in HubSpot on the day of the hit.", f:x=>x.stage("net_new").length},
   {id:"rs2", rtb:true, list:"st:crm_no_deal", label:"MSP · in HubSpot, no deal", tip:"Company in HubSpot with no sales deal before the hit (RTB, test, visID, referral and affiliate pipelines don't count as deals).", f:x=>x.stage("crm_no_deal").length},
   {id:"rs3", rtb:true, list:"st:lost_deal", label:"MSP · lost deal (reactivation)", tip:"Its last deal was closed lost before the hit.", f:x=>x.stage("lost_deal").length},
+  {id:"rs11", rtb:true, list:"st:old_lost", label:"MSP · lost deal 6+ months ago", tip:"Its last deal was closed lost more than 6 months before the hit (close date). Handled as a new RTB lead: TVL, then the 7-day list (12-01).", f:x=>x.stage("old_lost").length},
   {id:"rs8", rtb:true, list:"st:missed_deal", label:"MSP · missed meeting deal", tip:"Open deal in Reschedule Needed or Proposal No-Show on the hit day. Routed to the BDR to rebook.", f:x=>x.stage("missed_deal").length},
   {id:"rs4", rtb:true, list:"st:stale_deal", label:"MSP · stalled deal", tip:"Open AE-stage deal past the live window: disco more than 45 days before the hit and no call, meeting or email in the 30 days before (2026: 98% of closes happen within 45 days of the disco). Routed to the BDR (or to the AE when the AE owns it).", f:x=>x.stage("stale_deal").length},
   {id:"rs9", rtb:true, list:"st:reengage_deal", label:"MSP · re-engage deal (historical)", tip:"Open deal tagged Historical/Re-engage (Max's system, assigned to a BDR). Routed to that BDR.", f:x=>x.stage("reengage_deal").length},

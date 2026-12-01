@@ -1364,7 +1364,7 @@
   // ---- RTB deal-stage leads: hits that came in while the company had a missed / stalled / re-engage deal ----
   var rtb = null, rtbErr = '', rtbLoading = false;
   var RTB_HS = 'https://app.hubspot.com/contacts/1905790/record/';
-  var RTB_WHY = { missed_deal: 'Missed meeting', stale_deal: 'Stalled deal', reengage_deal: 'Re-engage deal' };
+  var RTB_WHY = { missed_deal: 'Missed meeting', stale_deal: 'Stalled 45+ days' };
   function rtbLoad() {
     if (rtbLoading) return;
     rtbLoading = true;
@@ -1445,7 +1445,8 @@
           + snzForm(l);
       return '<div class="rtbp-row"><div><a href="' + RTB_HS + '0-3/' + esc(l.deal_id) + '" target="_blank" rel="noopener" style="font-weight:600">' + esc(l.company_name || l.domain) + '</a>'
         + '<small>' + esc(l.deal_stage_label || '') + ' &middot; <a href="' + RTB_HS + '0-2/' + esc(l.company_id) + '" target="_blank" rel="noopener">Company</a>' + (mode === 'team' && l.owner_name ? ' &middot; ' + esc(l.owner_name.split(' ')[0]) : '') + '</small></div>'
-        + '<div>' + esc(RTB_WHY[l.bucket] || 'Deal stage') + '<small>Hit ' + shortDate(parse(l.last_hit)) + (l.hits > 1 ? ' (' + l.hits + ' hits)' : '') + '</small></div>'
+        + '<div>' + esc(RTB_WHY[l.bucket] || 'Deal stage') + '<small>Hit ' + shortDate(parse(l.last_hit)) + (l.hits > 1 ? ' (' + l.hits + ' hits)' : '') + '</small>'
+        + (l.bucket === 'stale_deal' && l.ae_name ? '<span class="rtbp-tag" style="margin-top:4px">Talk to ' + esc(String(l.ae_name).split(' ')[0]) + ' first</span>' : '') + '</div>'
         + '<div>' + contacts(l) + '</div><div>' + after + '</div></div>';
     }
     var head = '<div class="rtbp-row hd"><div>Company and deal</div><div>Why it is here</div><div>Contacts (on the deal or TVL verified)</div><div>After the hit</div></div>';
@@ -1455,7 +1456,7 @@
       + '<div class="stat"><div class="k">Already worked</div><div class="v">' + worked.length + '</div><div class="sub">touched after the hit</div></div>'
       + '<div class="stat"><div class="k">Snoozed</div><div class="v">' + snoozed.length + '</div><div class="sub">back on the list when it ends</div></div></div>';
     v.innerHTML = '<div class="card"><h2 style="margin:0 0 4px">RTB deal-stage leads</h2>'
-      + '<p class="hint" style="margin:0">Companies that hit the site while their deal was in Reschedule Needed, Proposal No-Show, stalled or re-engage. The deal leaves this list when its stage changes, a meeting is booked, it closes or it moves to an AE. A call or email after the latest hit marks it worked.</p>'
+      + '<p class="hint" style="margin:0">Companies that hit the site while their deal was in Reschedule Needed or Proposal No-Show (shown after 24 hours in that stage), or stalled with no stage change for 45+ days (talk to the AE first; they get a heads-up too). The deal leaves this list when its stage changes, a meeting is booked or it closes. A call or email after the latest hit marks it worked.</p>'
       + (rtbErr ? '<p class="hint" style="color:#B3261E">Could not refresh: ' + esc(rtbErr) + '</p>' : '') + tiles
       + (open.length ? head + open.map(function (l) { return row(l, false); }).join('') : '<p class="hint">Nothing waiting. Every deal-stage RTB hit has been touched.</p>')
       + (worked.length ? '<details style="margin-top:14px"><summary class="hint" style="cursor:pointer">Already worked (' + worked.length + ')</summary>' + head + worked.map(function (l) { return row(l, true); }).join('') + '</details>' : '')

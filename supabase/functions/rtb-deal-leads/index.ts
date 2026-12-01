@@ -1,4 +1,4 @@
-// rtb-deal-leads: RTB hits that came in while the company had a missed / stalled / re-engage deal (stage on the hit day,
+// rtb-deal-leads: RTB hits that came in while the company had a missed / stalled deal (stage on the hit day,
 // public.rtb_hit_stage). Feeds the BDR tracker's RTB panel and the "Missed RTB hits" section of the RTB Review Panel.
 // verify_jwt=false: own auth, same as bad-data-review (jf-sso session token, sso_roster re-read on every call).
 //   GET  /leads     {ok, leads:[...], recon:{...}, refreshedAt}   any signed-in roster member. Refreshes in the background when stale.
@@ -12,6 +12,9 @@
 // the company's Last Contacted on every refresh (no 60-day limit, no wait for the 7:45 feed). Snapshot refreshes after 10 min.
 //   POST /snooze {deal_id, days 1-180, reason}  /unsnooze {deal_id}  (signed-in roster member; table rtb_deal_snooze).
 //   An active snooze hides the deal (state snoozed); when it ends the deal is back as open unless touched since.
+// 12-01 later (Vianney): missed deals wait 24 h in the stage (state waiting); other open stages: changed within 45 days of the
+//   latest hit = live (state live_ae, AE only); else stalled (bucket stale_deal) under the booker BDR with ae_name to talk to.
+//   The Historical / Re-engage flag is no longer a category.
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SRK = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -22,7 +25,10 @@ const STALE_MS = 10 * 60 * 1000;
 // calendar day in Toronto (hit dates are Toronto days)
 const etDay = (v: unknown) => { const t = Date.parse(String(v ?? "")); return isNaN(t) ? null : new Date(t).toLocaleDateString("en-CA", { timeZone: "America/Toronto" }); };
 const BDR_OWNERS: Record<string, string> = { "93657006": "Issa Hattar", "186687854": "Brandon Cameron" };
-const OWNER_NAMES: Record<string, string> = { ...BDR_OWNERS, "42864102": "Dipen Mistry" };
+const AE_OWNERS: Record<string, string> = { "42864102": "Dipen Mistry" };
+const OWNER_NAMES: Record<string, string> = { ...BDR_OWNERS, ...AE_OWNERS };
+const MISSED_STAGES = new Set(["1244461173", "1256074312"]);   // Reschedule Needed, Proposal No-Show
+const LIVE_STAGE_DAYS = 45;
 const CLOSED = new Set(["closedwon", "closedlost", "1287894110", "1287894111", "138122", "138123", "1244474161", "1287894099", "1448429622"]);
 const STAGE_LABEL: Record<string, string> = {
   "1244461173": "Reschedule Needed", "1256074312": "Proposal No-Show", "1300928": "Discovery", "qualifiedtobuy": "Diagnosis",
@@ -106,7 +112,7 @@ async function refresh() {
   // current deals
   const deals = new Map<string, any>();
   for (const c of chunks(cands.map((x) => String(x.deal_id)), 100)) {
-    const r = await hs("/crm/v3/objects/deals/batch/read", { properties: ["dealname", "dealstage", "hubspot_owner_id", "notes_last_contacted"], inputs: c.map((id) => ({ id })) });
+    const r = await hs("/crm/v3/objects/deals/batch/read", { properties: ["dealname", "dealstage", "hubspot_owner_id", "notes_last_contacted", "hs_v2_date_entered_current_stage", "createdate", "bdr_who_booked"], inputs: c.map((id) => ({ id })) });
     for (const d of r.results ?? []) deals.set(String(d.id), d.properties);
   }
   // company -> contacts
@@ -130,7 +136,7 @@ async function refresh() {
   const compNames = new Map<string, string>();
   const comps = new Map<string, any>();
   for (const c of chunks(companyIds, 100)) {
-    const r = await hs("/crm/v3/objects/companies/batch/read", { properties: ["name", "notes_last_contacted", "hs_last_logged_call_date", "hs_last_booked_meeting_date"], inputs: c.map((id) => ({ id })) });
+    const r = await hs("/crm/v3/objects/companies/batch/read", { properties: ["name", "notes_last_contacted", "hs_last_logged_call_date", "hs_last_booked_meeting_date", "hubspot_owner_id"], inputs: c.map((id) => ({ id })) });
     for (const x of r.results ?? []) { compNames.set(String(x.id), x.properties?.name ?? ""); comps.set(String(x.id), x.properties ?? {}); }
   }
   // deal stage on each hit day (rtb_hit_stage), to spot a deal that has moved since its latest hit
@@ -158,8 +164,25 @@ async function refresh() {
       touchType = co.hs_last_logged_call_date && co.hs_last_logged_call_date === co.notes_last_contacted ? "call" : "contact";
       touchBy = null;
     }
-    const state = !deals.has(String(c.deal_id)) ? "closed" : CLOSED.has(stage) ? "closed" : !BDR_OWNERS[owner] ? "other_owner"
-      : booked ? "booked" : moved ? "moved" : touchAt ? "worked" : "open";
+    // 12-01 (Vianney): missed (Reschedule Needed / Proposal No-Show) shows after 24 h in the stage. Any other open stage:
+    // stage changed within 45 days of the latest hit = live (AE only, not on this panel); otherwise stalled = this panel
+    // under the BDR who booked it (then deal owner / company owner if a BDR), with the AE to talk to first.
+    const entered = Date.parse(String(d.dealstage ? (d.hs_v2_date_entered_current_stage || d.createdate || "") : ""));
+    const isMissed = MISSED_STAGES.has(stage);
+    let bucket = isMissed ? "missed_deal" : "stale_deal";
+    let panelOwner = owner, aeName: string | null = null, live = false, waiting = false;
+    if (isMissed) {
+      waiting = !isNaN(entered) && Date.now() - entered < 24 * 3600 * 1000;
+    } else if (stage && !CLOSED.has(stage)) {
+      const hitStart = Date.parse(lastHit + "T00:00:00-05:00");
+      live = !isNaN(entered) && hitStart - entered <= LIVE_STAGE_DAYS * 864e5;
+      const booker = Object.keys(BDR_OWNERS).find((id) => BDR_OWNERS[id].toLowerCase() === String(d.bdr_who_booked ?? "").trim().toLowerCase());
+      const coOwner = String(co.hubspot_owner_id ?? "");
+      panelOwner = booker || (BDR_OWNERS[owner] ? owner : BDR_OWNERS[coOwner] ? coOwner : owner);
+      aeName = AE_OWNERS[owner] ?? AE_OWNERS[coOwner] ?? Object.values(AE_OWNERS)[0] ?? null;
+    }
+    const state = !deals.has(String(c.deal_id)) ? "closed" : CLOSED.has(stage) ? "closed" : moved ? "moved" : booked ? "booked"
+      : live ? "live_ae" : !BDR_OWNERS[panelOwner] ? "other_owner" : waiting ? "waiting" : touchAt ? "worked" : "open";
     const src = new Map<string, string>();
     for (const id of byDeal.get(String(c.deal_id)) ?? []) src.set(id, "deal");
     for (const id of byCo.get(String(c.company_id)) ?? []) {
@@ -174,8 +197,8 @@ async function refresh() {
       .slice(0, 8).map(({ bad, ...x }) => x);
     rows.push({
       deal_id: String(c.deal_id), company_id: c.company_id, domain: c.domain, company_name: compNames.get(String(c.company_id)) || c.domain,
-      deal_name: d.dealname ?? null, bucket: c.bucket, first_hit: c.first_hit, last_hit: c.last_hit, hits: Number(c.hits) || 1,
-      deal_stage: stage || null, deal_stage_label: STAGE_LABEL[stage] ?? stage, owner_id: owner || null, owner_name: OWNER_NAMES[owner] ?? (owner || null),
+      deal_name: d.dealname ?? null, bucket, first_hit: c.first_hit, last_hit: c.last_hit, hits: Number(c.hits) || 1, ae_name: aeName,
+      deal_stage: stage || null, deal_stage_label: STAGE_LABEL[stage] ?? stage, owner_id: panelOwner || null, owner_name: OWNER_NAMES[panelOwner] ?? (panelOwner || null),
       last_contacted: day(d.notes_last_contacted), touch_at: touchAt, touch_type: touchType, touch_by: touchBy,
       state, contacts: list, refreshed_at: new Date().toISOString(),
     });
@@ -209,7 +232,7 @@ async function refresh() {
     autoClosed = upd?.length ?? 0;
   }
   const count = (s: string) => rows.filter((r) => r.state === s).length;
-  return { candidates: rows.length, open: count("open"), worked: count("worked"), closed: count("closed"), other_owner: count("other_owner"), moved: count("moved"), booked: count("booked"),
+  return { candidates: rows.length, open: count("open"), worked: count("worked"), waiting: count("waiting"), live_ae: count("live_ae"), closed: count("closed"), other_owner: count("other_owner"), moved: count("moved"), booked: count("booked"),
     open_with_contact: rows.filter((r) => r.state === "open" && r.contacts.length).length, open_no_contact: need.length, filed_to_review: filed, auto_closed: autoClosed };
 }
 function kick() { running ??= refresh().finally(() => { running = null; }); return running; }
@@ -264,7 +287,7 @@ Deno.serve(async (req) => {
       });
       const by = (s: string) => rows.filter((r) => r.state === s).length;
       return json(req, { ok: true, leads: rows.filter((r) => r.state === "open" || r.state === "worked" || r.state === "snoozed"),
-        recon: { candidates: rows.length, open: by("open"), worked: by("worked"), snoozed: by("snoozed"), closed: by("closed"), other_owner: by("other_owner"), moved: by("moved"), booked: by("booked"), open_no_contact: rows.filter((r) => r.state === "open" && !(r.contacts ?? []).length).length },
+        recon: { candidates: rows.length, open: by("open"), worked: by("worked"), snoozed: by("snoozed"), waiting: by("waiting"), live_ae: by("live_ae"), closed: by("closed"), other_owner: by("other_owner"), moved: by("moved"), booked: by("booked"), open_no_contact: rows.filter((r) => r.state === "open" && !(r.contacts ?? []).length).length },
         refreshedAt: rows.length ? new Date(Math.max(...rows.map((r) => Date.parse(r.refreshed_at)))).toISOString() : null });
     }
     return json(req, { ok: false, error: "not found" }, 404);

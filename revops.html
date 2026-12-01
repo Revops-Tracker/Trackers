@@ -1463,8 +1463,8 @@ function rowHTML(it){
   }else if(med){
     acts = '<input class="rtb-note" value="'+h(note)+'" placeholder="Note (optional)" aria-label="Note for '+who+'">' +
       '<div class="rtb-actions">' +
-      '<button class="rtb-btn tick" type="button" data-tick aria-label="Confirm '+who+', good fit" title="Good fit. It will be enriched on the next run.">'+ICON_TICK+'<span>Confirm</span></button>' +
-      '<button class="rtb-btn cross" type="button" data-cross aria-label="Reject '+who+', not a fit" title="Not a fit. Nothing is written to HubSpot.">'+ICON_CROSS+'<span>Reject</span></button>' +
+      '<button class="rtb-btn tick" type="button" data-tick aria-label="Pass '+who+', good fit" title="Good fit. It will be enriched on the next run.">'+ICON_TICK+'<span>Pass</span></button>' +
+      '<button class="rtb-btn cross" type="button" data-cross aria-label="Fail '+who+', not a fit" title="Not a fit. Nothing is written to HubSpot.">'+ICON_CROSS+'<span>Fail</span></button>' +
       '</div>';
   }else{
     acts = '<input class="rtb-note" value="'+h(note)+'" placeholder="Note (optional)" aria-label="Note for '+who+'">' +
@@ -1504,8 +1504,8 @@ function outcomeOf(it){
     return { pill:'<span class="pill type-rule">'+h(label)+'</span>', verb:"Decided" };
   }
   const med = isMedium(it);
-  if(med && it.status === "ticked") return { pill:'<span class="pill good">Confirmed</span>', verb:"Confirmed" };
-  if(med && it.status === "crossed") return { pill:'<span class="pill type-rej">Rejected</span>', verb:"Rejected" };
+  if(med && it.status === "ticked") return { pill:'<span class="pill good">Passed</span>', verb:"Passed" };
+  if(med && it.status === "crossed") return { pill:'<span class="pill type-rej">Failed</span>', verb:"Failed" };
   if(med){
     const label = cleanText(it.status) || "Decided";
     return { pill:'<span class="pill">'+h(label)+'</span>', verb:"Decided" };
@@ -1641,8 +1641,8 @@ function successMessage(which, j, it){
   if(isMissed(typeSource)) return "Marked handled. Nothing was written to HubSpot.";
   if(isMedium(typeSource)){
     return which === "tick"
-      ? "Confirmed: it will be enriched on the next run"
-      : "Rejected: nothing changed in HubSpot";
+      ? "Passed: it will be enriched on the next run"
+      : "Failed: nothing changed in HubSpot";
   }
   if(which === "tick") return "Ticked. Nothing was written to HubSpot.";
   if(j && j.hubspot === "skipped (test row)") return "Crossed. Test row, so HubSpot was not changed.";

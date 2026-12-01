@@ -168,6 +168,9 @@
   .rtbp-tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--ink); }
   .rtbp-tag.late { background: #FBE3E0; color: #8B1F14; }
   .rtbp-tag.ok { background: #DDF3E4; color: #17602F; }
+  .rtbp-snz > summary { display: inline-block; list-style: none; cursor: pointer; margin-top: 4px; font-size: 13px; font-weight: 600; padding: 4px 12px; border: 1px solid var(--accent); border-radius: 6px; color: var(--accent); background: transparent; }
+  .rtbp-snz > summary::-webkit-details-marker { display: none; }
+  .rtbp-snz[open] > summary { background: var(--accent-soft); }
   @media (prefers-color-scheme: dark) { .rtbp-tag.late { background: #4A2420; color: #FFB4AA; } .rtbp-tag.ok { background: #1F4A2E; color: #A6E8BE; } }
   @media (max-width: 720px) { .rtbp-row { grid-template-columns: 1fr; gap: 6px; } .rtbp-row.hd { display: none; } }
 </style>
@@ -1417,7 +1420,7 @@
     open.sort(function (a, b) { return (b.back_from_snooze ? 1 : 0) - (a.back_from_snooze ? 1 : 0) || sort(b, a); }); worked.sort(sort);
     snoozed.sort(function (a, b) { return a.snooze.until < b.snooze.until ? -1 : 1; });
     function snzForm(l) {
-      return '<details class="rtbp-snz" style="margin-top:6px"><summary class="hint" style="cursor:pointer;display:inline">Snooze</summary>'
+      return '<details class="rtbp-snz" style="margin-top:6px"><summary>Snooze&hellip;</summary>'
         + '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px"><select aria-label="Snooze for">'
         + [[7, '1 week'], [14, '2 weeks'], [30, '30 days'], [60, '60 days'], [90, '90 days']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === 30 ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('')
         + '</select><input type="text" maxlength="300" placeholder="Why (e.g. call back in Q1)" aria-label="Snooze reason" style="flex:1;min-width:120px">'

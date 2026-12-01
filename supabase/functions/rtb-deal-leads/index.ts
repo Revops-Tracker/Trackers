@@ -132,7 +132,11 @@ let running: Promise<unknown> | null = null;
 async function refresh() {
   if (!HS_TOKEN) throw new Error("HubSpot token is not configured");
   const started = new Date().toISOString();
-  const cands: any[] = await rest("rpc/rtb_deal_candidates", { method: "POST", body: JSON.stringify({ p_since: SINCE }) }) ?? [];
+  // 12-01 (Vianney: "only stuff that doesn't go into 7 day or the rtb hits list goes on the tracker, which by definition is
+  // deals with hits ONLY"): no-deal companies ('co:<id>' leads) go to the 7-day list (20540 = companies with no deal), so
+  // they are dropped here. Lost / Long Term Pipeline deals stay.
+  const cands: any[] = ((await rest("rpc/rtb_deal_candidates", { method: "POST", body: JSON.stringify({ p_since: SINCE }) }) ?? []) as any[])
+    .filter((x) => /^\d+$/.test(String(x.deal_id)));
   // current deals
   const deals = new Map<string, any>();
   const dealIds = cands.map((x) => String(x.deal_id)).filter((id) => /^\d+$/.test(id));   // 'co:<id>' = a no-deal company lead

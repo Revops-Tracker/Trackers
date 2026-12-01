@@ -25,6 +25,13 @@ const HS_TOKEN = Deno.env.get("Revops CRM Hygiene") ?? Deno.env.get("HUBSPOT_TOK
 const HS = "https://api.hubapi.com";
 const SINCE = "2026-08-17";
 const STALE_MS = 10 * 60 * 1000;
+// 12-01 (Vianney): refresh at most every 10 minutes, and only 8:30am-7pm Eastern ("otherwise overkill"). Outside those hours
+// the panel shows the last snapshot (snoozes still apply).
+const inWorkHours = () => {
+  const p = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date());
+  const m = Number(p.find((x) => x.type === "hour")?.value ?? 0) * 60 + Number(p.find((x) => x.type === "minute")?.value ?? 0);
+  return m >= 8 * 60 + 30 && m < 19 * 60;
+};
 // calendar day in Toronto (hit dates are Toronto days)
 const etDay = (v: unknown) => { const t = Date.parse(String(v ?? "")); return isNaN(t) ? null : new Date(t).toLocaleDateString("en-CA", { timeZone: "America/Toronto" }); };
 const BDR_OWNERS: Record<string, string> = { "93657006": "Issa Hattar", "186687854": "Brandon Cameron" };
@@ -285,7 +292,7 @@ Deno.serve(async (req) => {
       let rows: any[] = await rest("rtb_deal_leads?select=*&order=last_hit.desc&limit=1000") ?? [];
       const newest = rows.reduce((m, r) => Math.max(m, Date.parse(r.refreshed_at)), 0);
       if (!rows.length) { await kick(); rows = await rest("rtb_deal_leads?select=*&order=last_hit.desc&limit=1000") ?? []; }
-      else if (Date.now() - newest > STALE_MS) {
+      else if (Date.now() - newest > STALE_MS && inWorkHours()) {
         // stale: refresh now so a BDR sees today's calls; give up waiting after 12 s and serve the old snapshot
         const p = kick().catch((e) => { console.error("refresh", e); });
         (globalThis as any).EdgeRuntime?.waitUntil?.(p);

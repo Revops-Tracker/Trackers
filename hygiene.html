@@ -88,6 +88,18 @@
   .kpi .d.up { color: var(--good); }
   .kpi .d.down { color: var(--bad); }
   .chart-wrap { position: relative; height: 260px; }
+  .vm-wrap { display: flex; align-items: center; gap: 36px; flex-wrap: wrap; }
+  .vm-donut { position: relative; width: 240px; height: 240px; flex: 0 0 auto; }
+  .vm-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+  .vm-total { font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .vm-sub { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  .vm-legend { display: grid; gap: 10px; min-width: 240px; flex: 1; }
+  .vm-row { display: flex; align-items: center; gap: 10px; }
+  .vm-dot { width: 12px; height: 12px; border-radius: 50%; flex: 0 0 auto; }
+  .vm-name { font-weight: 600; }
+  .vm-def { color: var(--muted); font-size: 13px; }
+  .vm-num { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 700; text-align: right; }
+  .vm-pct { color: var(--muted); font-weight: 500; font-size: 13px; margin-left: 6px; }
   .table-wrap { overflow-x: auto; }
   table.deals { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   table.deals th { text-align: left; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; padding: 6px 10px; border-bottom: 1px solid var(--line); }
@@ -231,6 +243,14 @@
     <h2 id="msp-section" class="section-title">MSP Analytics</h2>
     <p id="mspInfo" class="section-sub">Loading…</p>
     <div class="kpi-row" id="mspKpis"></div>
+    <div class="card">
+      <h2>Verified MSP status (HubSpot Company. Verified MSP)</h2>
+      <p class="section-sub" id="vmNote">Loading…</p>
+      <div class="vm-wrap">
+        <div class="vm-donut"><canvas id="mspVerifiedChart"></canvas><div class="vm-center"><div class="vm-total" id="vmTotal">–</div><div class="vm-sub">tagged</div></div></div>
+        <div class="vm-legend" id="vmLegend"></div>
+      </div>
+    </div>
     <div class="card">
       <h2 id="mspTrendTitle">New MSP companies per week</h2>
       <p id="mspTrendNote" class="section-sub"></p>
@@ -737,7 +757,40 @@ function renderMspDeals() {
   });
 }
 
+// ---- Verified MSP donut: live counts of HubSpot Company. Verified MSP (edge function msp-verified) ----
+var verifiedChart = null;
+function loadVerifiedMsp() {
+  var note = document.getElementById("vmNote");
+  var base = ((window.JF_CONFIG || {}).API_BASE || "").replace(/\/jf-sso$/, "/msp-verified");
+  var tok = ""; try { tok = localStorage.getItem("jf_token") || ""; } catch (e) {}
+  return fetch(base + "/summary", { headers: { Authorization: "Bearer " + tok }, cache: "no-store" })
+    .then(function (r) { return r.json().then(function (j) { if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status)); return j; }); })
+    .then(function (j) {
+      var rows = [
+        { k: "tvl_verified", name: "TVL Verified", def: "Already TVL'd", color: cssVar("--accent") },
+        { k: "msp_verified", name: "MSP Verified", def: "Confirmed MSP by the scrubber, not TVL'd yet", color: cssVar("--good") },
+        { k: "to_do", name: "To Do", def: "Not an obvious non-MSP, still to go through the scrubber", color: cssVar("--warn") },
+      ];
+      var total = j.total || 0;
+      document.getElementById("vmTotal").textContent = total.toLocaleString();
+      document.getElementById("vmLegend").innerHTML = rows.map(function (r) {
+        var n = j.counts[r.k] || 0, pct = total ? Math.round((n / total) * 1000) / 10 : 0;
+        return '<div class="vm-row"><span class="vm-dot" style="background:' + r.color + '"></span><div><div class="vm-name">' + esc(r.name) +
+          '</div><div class="vm-def">' + esc(r.def) + '</div></div><div class="vm-num">' + n.toLocaleString() + '<span class="vm-pct">' + pct + '%</span></div></div>';
+      }).join("");
+      note.textContent = "Live from HubSpot, as of " + fmtDate(j.asOf) + ". Companies with no value yet are not counted.";
+      if (verifiedChart) verifiedChart.destroy();
+      verifiedChart = new Chart(document.getElementById("mspVerifiedChart").getContext("2d"), {
+        type: "doughnut",
+        data: { labels: rows.map(function (r) { return r.name; }), datasets: [{ data: rows.map(function (r) { return j.counts[r.k] || 0; }), backgroundColor: rows.map(function (r) { return r.color; }), borderColor: cssVar("--panel"), borderWidth: 2 }] },
+        options: { responsive: true, maintainAspectRatio: false, cutout: "68%", plugins: { legend: { display: false } } },
+      });
+    })
+    .catch(function (e) { note.textContent = "Could not load the Verified MSP counts: " + e.message; });
+}
+
 function loadMsp() {
+  loadVerifiedMsp();
   return fetch("/api/hygiene/msp/summary").then(function (r) { return r.json(); }).then(function (d) {
     var info = document.getElementById("mspInfo");
     if (!d.ok || !d.snapshot) { info.textContent = "No MSP scan yet — run a scan to populate this."; return; }

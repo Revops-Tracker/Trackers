@@ -8,9 +8,9 @@
 (() => {
   const LD_API = "https://ottvswkgqohurzilfafu.supabase.co/functions/v1/inbound-leads";
   const ROUTED_FROM = "2026-08-01";   // HubSpot inbound_lead_date / MSP check only exist from August
-  const LD = {rows:null, err:"", lastRun:null, src:"first", by:"src", pick:"", q:"", all:false, sort:"n"};
+  const LD = {rows:null, err:"", lastRun:null, src:"first", by:"src", pick:"", q:"", all:false, sort:"n", part:"with"};
   try{ Object.assign(LD, JSON.parse(localStorage.getItem("l10-leads")||"{}"), {rows:null, err:"", pick:"", q:"", all:false}); }catch(e){}
-  const save = () => { try{ localStorage.setItem("l10-leads", JSON.stringify({src:LD.src, by:LD.by, sort:LD.sort})); }catch(e){} };
+  const save = () => { try{ localStorage.setItem("l10-leads", JSON.stringify({src:LD.src, by:LD.by, sort:LD.sort, part:LD.part})); }catch(e){} };
 
   const clean = s => String(s||"").replace(/^Inbound\s*-\s*/i, "").trim();
   const BY = {
@@ -23,6 +23,11 @@
     msp:   {label:"MSP check", f:r => r.msp_check || (r.lead_date < ROUTED_FROM ? "Not checked (before Aug)" : "Not checked")},
     bk:    {label:"Booked by", f:r => r.deal_id ? (r.booked_by || "Booked, not credited") : "Not booked"},
   };
+  // partial = started a form, stopped before the end: Meta lead form (sheet only, never reached GHL) or ROASForm "stopped early" (in GHL, can still book)
+  const metaPartial = r => !!r.meta_only, roasPartial = r => /partial \(stopped early\)/.test(r.form_detail||"");
+  const isPartial = r => metaPartial(r) || roasPartial(r);
+  const PART = {with:"With partials", without:"Without partials", only:"Only partials"};
+  const keepPart = r => LD.part==="without" ? !isPartial(r) : LD.part==="only" ? isPartial(r) : true;
   const isMsp = r => r.msp_check==="Confirmed MSP";
   const missed = r => !r.routed && !r.meta_only && r.lead_date >= ROUTED_FROM;
   const won = r => !!r.deal_won;
@@ -52,11 +57,14 @@
       <div class="cl-f"><span>Traffic source</span><div class="seg" id="ldSrc" role="group" aria-label="Which traffic source">
         <button data-s="first" aria-pressed="true">First touch</button><button data-s="last" aria-pressed="false">Last touch</button></div></div>
       <label class="cl-f"><span>Only</span><select id="ldPick"></select></label>
+      <div class="cl-f"><span>Partials (didn't finish the form)</span><div class="seg" id="ldPart" role="group" aria-label="Partial leads">
+        ${Object.entries(PART).map(([k, l]) => `<button data-p="${k}" aria-pressed="false">${l}</button>`).join("")}</div></div>
     </div></div>
     <div class="ib-tiles" id="ldTiles"></div>
     <div class="bn-t" id="ldTblT"></div>
     <div id="ldTbl"></div>
-    <div class="bn-t ld-gap">Since Jan 1, by month</div>
+    <div class="bn-t ld-gap" id="ldMonT">Since Jan 1, by month</div>
+    <div class="ld-chart" id="ldChart"></div><div class="ld-key" id="ldKey"></div>
     <div id="ldMonths"></div>
     <div class="ld-listhead"><div class="bn-t" id="ldListT"></div><input type="search" id="ldQ" placeholder="Search name, email, company" aria-label="Search leads"></div>
     <div id="ldList"></div>
@@ -67,7 +75,7 @@
       <p><b>MSP</b> = MSP check says Confirmed MSP. <b>Revenue qualified</b> = self-claimed revenue $750k or more. Both only exist from August (when the MSP check started).</p>
       <p><b>Booked</b> = a deal was created from 1 day before the lead onwards (their first one after the lead). <b>Won</b> = that deal is Closed Won; MRR = its amount. <b>Had a deal before</b> leads are counted too, marked in the list.</p>
       <p><b>Missed</b> = from August, a lead with no Hot Leads record and no call booked: no BDR was sent it. New ones are DM'd to Vianney within the hour.</p>
-      <p><b>Partial</b> leads (Meta lead form, stopped before the last question) are in the Meta sheet only, never reached GHL or HubSpot and can't be booked. They are counted under "Started a Meta form, didn't finish".</p>
+      <p><b>Partial</b> = started a form and stopped before the end. Two kinds: the <i>Meta lead form</i> (stopped before the last question: only in the Meta sheet, never reached GHL or HubSpot, can't be booked) and <i>ROASForm stopped early</i> (gave their details, so they are in GHL and can still be booked). The Partials switch counts them in, leaves them out, or shows only them, everywhere on this tab: tiles, table, chart and list.</p>
     </div></details>
   </section>`);
   document.head.insertAdjacentHTML("beforeend", `<style>
@@ -79,11 +87,40 @@
     .ld-sec button.ld-n:hover{text-decoration-color:currentColor}
     .ld-sec button.ld-n:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
     .ld-sec tr.ld-row{cursor:pointer}
-    .ld-list td,.ld-list th{vertical-align:top;text-align:left}
-    .ld-list td small{display:block;color:var(--muted);font-size:12px}
-    .ld-tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:6px;background:var(--chip);color:var(--muted);margin:2px 4px 0 0}
+    .ld-cards{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:10px}
+    .ld-card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px;line-height:1.4}
+    .ld-card.is-missed{border-left:4px solid #d64545}
+    .ld-card.is-part{border-style:dashed}
+    .ld-tag.part{background:color-mix(in srgb,#c98a1a 18%,transparent);color:#9a6510}
+    .ld-chart{margin-top:8px}
+    .ld-chart svg{display:block;width:100%;height:auto;overflow:visible}
+    .ld-chart text{font-size:11px;fill:var(--muted)}
+    .ld-chart text.val{fill:var(--ink);font-weight:600}
+    .ld-chart line.grid{stroke:var(--line)}
+    .ld-chart rect[data-ld]{cursor:pointer}
+    .ld-chart rect[data-ld]:hover{opacity:.8}
+    .ld-chart rect.pt{fill-opacity:.38}
+    .ld-key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);margin:6px 0 10px}
+    .ld-key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+    .ld-key i.pt{opacity:.38;outline:1px dashed var(--muted)}
+    .ld-top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;align-items:baseline}
+    .ld-who b{font-size:16px;font-weight:600;margin-right:10px}
+    .ld-who span{color:var(--muted);font-size:13px;word-break:break-word}
+    .ld-when{color:var(--muted);font-size:13px;white-space:nowrap}
+    .ld-tags{margin-top:4px}
+    .ld-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px 20px;margin:10px 0 0}
+    .ld-f dt{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 2px}
+    .ld-f dd{margin:0;font-size:14px;word-break:break-word}
+    .ld-f dd span{display:block;color:var(--muted);font-size:12.5px}
+    .ld-links{margin-top:10px;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px}
+    .ld-tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--chip);color:var(--muted);margin:2px 6px 0 0}
     .ld-tag.bad{background:color-mix(in srgb,#d64545 16%,transparent);color:#b33}
+    .ld-tag.won{background:color-mix(in srgb,#2e9e5b 18%,transparent);color:#1f7a44}
+    dialog.ld-wide{width:min(980px,calc(100vw - 24px))}
+    .ld-in-dlg .ld-cards{margin:0}
+    .ld-in-dlg .ld-card{background:transparent}
     .ld-more{margin-top:8px}
+    .ld-sw{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
     @media (max-width:640px){.ld-listhead input{min-width:0;width:100%}}
   </style>`);
 
@@ -99,6 +136,8 @@
   $("ldPick").onchange = e => { LD.pick = e.target.value; renderLeads(); };
   $("ldSrc").querySelectorAll("button").forEach(b => b.onclick = () => { LD.src = b.dataset.s; LD.pick = ""; save(); renderLeads(); });
   $("ldQ").oninput = e => { LD.q = e.target.value; renderList(); };
+  $("ldPart").querySelectorAll("button").forEach(b => b.onclick = () => { LD.part = b.dataset.p; LD.pick = ""; save(); renderLeads(); });
+  let ldResize; window.addEventListener("resize", () => { clearTimeout(ldResize); ldResize = setTimeout(() => { if(LD.rows && !$("ldSec").hidden) renderMonths(); }, 150); });
 
   // numbers open the leads behind them
   const LISTS = new Map(); let lid = 0;
@@ -113,13 +152,14 @@
   });
 
   function stats(rows){
-    const real = rows.filter(r => !r.meta_only);
+    const real = rows;   // rows already follow the Partials switch
     const booked = real.filter(r => r.deal_id), w = booked.filter(won);
-    return {rows, real, partial:rows.filter(r => r.meta_only), msp:real.filter(isMsp), rq:real.filter(r => r.rev_q===true),
+    return {rows, real, partial:rows.filter(isPartial), msp:real.filter(isMsp), rq:real.filter(r => r.rev_q===true),
       booked, won:w, mrr:w.reduce((a, r) => a + (r.deal_amount||0), 0), missed:real.filter(missed)};
   }
   const inP = (r, p) => r.lead_date >= p.start && r.lead_date <= p.end;
-  const filtered = () => { const f = BY[LD.by].f; return LD.pick ? LD.rows.filter(r => f(r)===LD.pick) : LD.rows; };
+  const kept = () => LD.rows.filter(keepPart);
+  const filtered = () => { const f = BY[LD.by].f; return LD.pick ? kept().filter(r => f(r)===LD.pick) : kept(); };
 
   function renderLeads(){
     if(!document.getElementById("ldSec") || document.getElementById("ldSec").hidden) return;
@@ -127,12 +167,13 @@
     $("ldBy").value = LD.by;
     $("ldSrc").closest(".cl-f").hidden = LD.by!=="src";
     $("ldSrc").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.s===LD.src));
-    if(LD.rows===null){ $("ldTiles").innerHTML = `<p class="sc-note">Loading leads…</p>`; ["ldTbl","ldMonths","ldList"].forEach(i => $(i).innerHTML = ""); return; }
+    $("ldPart").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.p===LD.part));
+    if(LD.rows===null){ $("ldTiles").innerHTML = `<p class="sc-note">Loading leads…</p>`; ["ldTbl","ldChart","ldKey","ldMonths","ldList"].forEach(i => $(i).innerHTML = ""); return; }
     if(LD.err){ $("ldTiles").innerHTML = `<p class="sc-note">${esc(LD.err)}</p>`; return; }
     const lr = LD.lastRun; $("ldRun").textContent = lr ? "Synced "+new Date(lr.ran_at).toLocaleString("en-US", {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}) : "";
     const p = gP(), pv = gPrev(), f = BY[LD.by].f;
     // "Only" picker: values seen in the period, biggest first
-    const cnt = new Map(); LD.rows.filter(r => inP(r, p)).forEach(r => cnt.set(f(r), (cnt.get(f(r))||0) + 1));
+    const cnt = new Map(); kept().filter(r => inP(r, p)).forEach(r => cnt.set(f(r), (cnt.get(f(r))||0) + 1));
     if(LD.pick && !cnt.has(LD.pick)) cnt.set(LD.pick, 0);
     $("ldPick").innerHTML = `<option value="">All ${esc(BY[LD.by].label.toLowerCase())}s</option>` + [...cnt].sort((a, b) => b[1]-a[1]).map(([k, n]) => `<option value="${esc(k)}" ${k===LD.pick?"selected":""}>${esc(k)} (${n})</option>`).join("");
     const rows = filtered(), cur = stats(rows.filter(r => inP(r, p))), prev = pv ? stats(rows.filter(r => inP(r, pv))) : null;
@@ -141,7 +182,9 @@
     const tile = (k, v, s, d) => `<div class="ib-tile"><div class="k">${k}</div><div class="v">${v}</div>${d||""}<div class="s">${s}</div></div>`;
     const pre = p.end < ROUTED_FROM;
     $("ldTiles").innerHTML =
-      tile("Inbound leads", num(cur.real, "Inbound leads"), cur.partial.length ? num(cur.partial, "Started a Meta form, didn't finish", "+"+cur.partial.length+" started a Meta form, didn't finish") : "submitted a form", D("real")) +
+      tile(LD.part==="only" ? "Partial leads" : "Inbound leads", num(cur.real, LD.part==="only" ? "Partial leads" : "Inbound leads"),
+        LD.part==="with" ? (cur.partial.length ? "incl. "+num(cur.partial, "Partial leads (didn't finish the form)", cur.partial.length+" partial")+" · "+(cur.real.length-cur.partial.length)+" finished" : "all finished the form")
+        : LD.part==="without" ? "finished the form · partials left out" : "started a form, didn't finish", D("real")) +
       tile("Confirmed MSP", pre ? "–" : num(cur.msp, "Confirmed MSP"), pre ? "MSP check starts in August" : R(cur.msp.length, cur.real.length)+" of leads", pre ? "" : D("msp")) +
       tile("Revenue qualified", num(cur.rq, "Revenue qualified ($750k+)"), "$750k+ self-claimed · "+R(cur.rq.length, cur.real.length), D("rq")) +
       tile("Booked a call", num(cur.booked, "Booked a call"), R(cur.booked.length, cur.real.length)+" of leads", D("booked")) +
@@ -149,10 +192,11 @@
       tile("Missed (no BDR sent)", pre ? "–" : num(cur.missed, "Missed: no Hot Leads record and no call booked"), pre ? "tracked from August" : "no Hot Leads record, no call", pre ? "" : D("missed"));
     // breakdown table for the period
     const groups = new Map(); rows.filter(r => inP(r, p)).forEach(r => { const k = f(r); (groups.get(k) || groups.set(k, []).get(k)).push(r); });
-    const pgroups = new Map(); if(pv) rows.filter(r => inP(r, pv)).forEach(r => { const k = f(r); pgroups.set(k, (pgroups.get(k)||0) + (r.meta_only?0:1)); });
+    const pgroups = new Map(); if(pv) rows.filter(r => inP(r, pv)).forEach(r => { const k = f(r); pgroups.set(k, (pgroups.get(k)||0) + 1); });
     const COLS = [
       {k:"n", l:"Leads", v:s => s.real.length, h:s => num(s.real, "Leads")},
       {k:"sh", l:"% of leads", v:s => s.real.length/(cur.real.length||1), h:s => R(s.real.length, cur.real.length)},
+      ...(LD.part==="with" ? [{k:"pt", l:"Partial", v:s => s.partial.length, h:s => num(s.partial, "Partial leads")}] : []),
       {k:"msp", l:"MSP", v:s => s.msp.length, h:s => num(s.msp, "Confirmed MSP")},
       {k:"rq", l:"Rev. qualified", v:s => s.rq.length, h:s => num(s.rq, "Revenue qualified")},
       {k:"bk", l:"Booked", v:s => s.booked.length, h:s => num(s.booked, "Booked a call")},
@@ -174,35 +218,77 @@
     renderList();
   }
 
-  // month x group: the year so far, the 6 biggest groups + the rest
+  // month x group since Jan 1: the 6 biggest groups + the rest, as stacked bars (partials lighter) and as a table
+  const LD_COL = ["#3b6fd8", "#e0873a", "#2e9e5b", "#9a5bd1", "#1fa3a8", "#c2a12b", "#8a8f98"];
   function renderMonths(){
-    const f = BY[LD.by].f, rows = filtered().filter(r => !r.meta_only), y = gYest();
+    const f = BY[LD.by].f, rows = filtered(), y = gYest();
     const tot = new Map(); rows.forEach(r => tot.set(f(r), (tot.get(f(r))||0) + 1));
     const top = [...tot].sort((a, b) => b[1]-a[1]).slice(0, 6).map(x => x[0]), rest = [...tot.keys()].filter(k => !top.includes(k));
     const months = []; for(let d = new Date(DATA_FROM+"T12:00:00"); ymd(d) <= y; d.setMonth(d.getMonth()+1)) months.push(ymd(d).slice(0, 7));
-    const one = top.length===1 && !rest.length;   // filtered to one value: no separate Total column
-    const cell = (rs, title) => `<td>${num(rs, title)}<small>${rs.length ? fmt(rs.filter(r => r.deal_id).length)+" booked" : ""}</small></td>`;
-    $("ldMonths").innerHTML = `<div class="table-wrap"><table class="ib-tbl cl-tbl"><thead><tr><th>Month</th>${top.map(k => `<th>${esc(k)}</th>`).join("")}${rest.length?"<th>Everything else</th>":""}${one?"":"<th>Total</th>"}</tr></thead><tbody>${
-      months.map(m => { const ms = rows.filter(r => r.lead_date.slice(0, 7)===m), lab = MON[+m.slice(5)-1]+" "+m.slice(0, 4);
-        return `<tr><td>${lab}${m===y.slice(0, 7) ? " <small>so far</small>" : ""}</td>${top.map(k => cell(ms.filter(r => f(r)===k), lab+": "+k)).join("")}${rest.length ? cell(ms.filter(r => rest.includes(f(r))), lab+": everything else") : ""}${one ? "" : cell(ms, lab+": all leads")}</tr>`; }).join("")}</tbody></table></div>`;
+    const label = m => MON[+m.slice(5)-1]+" "+m.slice(0, 4);
+    const groups = top.map((k, i) => ({k, name:k, c:LD_COL[i], in:r => f(r)===k})).concat(rest.length ? [{k:"_rest", name:"Everything else", c:LD_COL[6], in:r => rest.includes(f(r))}] : []);
+    $("ldMonT").textContent = "Since Jan 1, by month · "+BY[LD.by].label.toLowerCase()+(LD.by==="src" ? " ("+LD.src+" touch)" : "")+" · "+PART[LD.part].toLowerCase();
+    // chart
+    const el = $("ldChart"), W = Math.max(320, el.clientWidth || 800), H = 260, L = 40, Rm = 8, T = 18, Bm = 26, w = W-L-Rm, h = H-T-Bm;
+    const byM = months.map(m => rows.filter(r => r.lead_date.slice(0, 7)===m));
+    const max = Math.max(1, ...byM.map(x => x.length)), step = niceStep(max/4) || 1, top_ = step*Math.ceil(max/step);
+    const bw = w/months.length, gap = Math.min(10, bw*.25), yv = v => T + h - v/top_*h;
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Leads per month by ${esc(BY[LD.by].label.toLowerCase())}">`;
+    for(let v = 0; v <= top_; v += step) svg += `<line class="grid" x1="${L}" x2="${L+w}" y1="${yv(v)}" y2="${yv(v)}"/><text x="${L-6}" y="${yv(v)+4}" text-anchor="end">${v}</text>`;
+    months.forEach((m, i) => {
+      const x = L + i*bw + gap/2, ms = byM[i]; let acc = 0;
+      groups.forEach(g => {
+        const gr = ms.filter(g.in); if(!gr.length) return;
+        const parts = LD.part==="with" ? [[gr.filter(r => !isPartial(r)), ""], [gr.filter(isPartial), "pt"]] : [[gr, LD.part==="only" ? "pt" : ""]];
+        parts.forEach(([rs, cls]) => { if(!rs.length) return;
+          const id = "l"+(++lid); LISTS.set(id, {rows:rs, title:label(m)+": "+g.name+(cls ? " (partial)" : "")});
+          svg += `<rect class="${cls}" data-ld="${id}" x="${x}" y="${yv(acc+rs.length)}" width="${bw-gap}" height="${Math.max(0, yv(acc)-yv(acc+rs.length))}" fill="${g.c}"><title>${esc(label(m))} · ${esc(g.name)}${cls ? " · partial" : ""}: ${rs.length}</title></rect>`;
+          acc += rs.length; });
+      });
+      if(ms.length) svg += `<text class="val" x="${x+(bw-gap)/2}" y="${yv(ms.length)-5}" text-anchor="middle">${ms.length}</text>`;
+      svg += `<text x="${x+(bw-gap)/2}" y="${H-8}" text-anchor="middle">${MON[+m.slice(5)-1]}${m===y.slice(0, 7) ? "*" : ""}</text>`;
+    });
+    el.innerHTML = svg+"</svg>";
+    $("ldKey").innerHTML = groups.map(g => `<span><i style="background:${g.c}"></i>${esc(g.name)}</span>`).join("")
+      + (LD.part==="with" ? `<span><i class="pt" style="background:var(--muted)"></i>lighter = partial</span>` : "") + `<span>* = month so far · click a bar to see the leads</span>`;
+    // table
+    const one = groups.length===1;   // filtered to one value: no separate Total column
+    const cell = (rs, title) => { const pt = rs.filter(isPartial).length, bk = rs.filter(r => r.deal_id).length;
+      return `<td>${num(rs, title)}<small>${rs.length ? [fmt(bk)+" booked", LD.part==="with" && pt ? pt+" partial" : ""].filter(Boolean).join(" · ") : ""}</small></td>`; };
+    $("ldMonths").innerHTML = `<div class="table-wrap"><table class="ib-tbl cl-tbl"><thead><tr><th>Month</th>${groups.map(g => `<th><i class="ld-sw" style="background:${g.c}"></i>${esc(g.name)}</th>`).join("")}${one?"":"<th>Total</th>"}</tr></thead><tbody>${
+      months.map((m, i) => { const ms = byM[i], lab = label(m);
+        return `<tr><td>${lab}${m===y.slice(0, 7) ? " <small>so far</small>" : ""}</td>${groups.map(g => cell(ms.filter(g.in), lab+": "+g.name)).join("")}${one ? "" : cell(ms, lab+": all leads")}</tr>`; }).join("")
+      }<tr class="tot"><td>Since Jan 1</td>${groups.map(g => cell(rows.filter(g.in), "Since Jan 1: "+g.name)).join("")}${one ? "" : cell(rows, "Since Jan 1: all leads")}</tr></tbody></table></div>`;
   }
 
-  function leadRow(r){
-    const hs = r.hs_id ? `<a href="https://app.hubspot.com/contacts/1905790/record/0-1/${encodeURIComponent(r.hs_id)}" target="_blank" rel="noopener">HubSpot</a>` : "";
-    const gl = r.ghl_id ? `<a href="https://app.gohighlevel.com/v2/location/7y5W6fGX5DefexubGZSC/contacts/detail/${encodeURIComponent(r.ghl_id)}" target="_blank" rel="noopener">GHL</a>` : "";
-    const dealA = r.deal_id ? `<a href="https://app.hubspot.com/contacts/1905790/record/0-3/${encodeURIComponent(r.deal_id)}" target="_blank" rel="noopener">${esc(r.deal_stage || "Deal")}</a>` : "";
-    const tags = [r.prior_deal ? `<span class="ld-tag">had a deal before</span>` : "", missed(r) ? `<span class="ld-tag bad">missed</span>` : "",
-      r.meta_only ? `<span class="ld-tag">didn't finish the Meta form</span>` : "", r.sheet_appended ? `<span class="ld-tag" title="The MSP Lead Tracker sheet didn't have this lead; the sync added it">added to sheet</span>` : ""].join("");
+  // one lead = one card: name + when on top, labelled fields underneath that wrap (readable at any width, popup included)
+  function leadCard(r){
+    const link = (u, t) => `<a href="${u}" target="_blank" rel="noopener">${t}</a>`;
+    const links = [r.hs_id ? link("https://app.hubspot.com/contacts/1905790/record/0-1/"+encodeURIComponent(r.hs_id), "HubSpot contact") : "",
+      r.deal_id ? link("https://app.hubspot.com/contacts/1905790/record/0-3/"+encodeURIComponent(r.deal_id), "Deal") : "",
+      r.ghl_id ? link("https://app.gohighlevel.com/v2/location/7y5W6fGX5DefexubGZSC/contacts/detail/"+encodeURIComponent(r.ghl_id), "GHL") : ""].filter(Boolean).join("");
+    const tags = [r.prior_deal ? `<span class="ld-tag">had a deal before</span>` : "", missed(r) ? `<span class="ld-tag bad">missed: no BDR sent</span>` : "",
+      metaPartial(r) ? `<span class="ld-tag part" title="Stopped before the last question of the Meta lead form: only in the Meta sheet, not in GHL or HubSpot">partial: didn't finish the Meta form</span>` : "",
+      roasPartial(r) ? `<span class="ld-tag part" title="Stopped before the end of the ROASForm; their details reached GHL">partial: stopped the ROASForm early</span>` : "", r.sheet_appended ? `<span class="ld-tag" title="The MSP Lead Tracker sheet didn't have this lead; the sync added it">added to sheet</span>` : "",
+      r.deal_won ? `<span class="ld-tag won">won${r.deal_amount ? " · "+money(r.deal_amount)+" MRR" : ""}</span>` : ""].join("");
     const d = new Date(r.lead_date+"T12:00:00");
-    return `<tr><td>${MON[d.getMonth()]} ${d.getDate()}${r.lead_at ? `<small>${new Date(r.lead_at).toLocaleTimeString("en-US", {hour:"numeric", minute:"2-digit", timeZone:"America/New_York"})} ET</small>` : ""}</td>
-      <td>${esc(r.name || "(no name)")}<small>${esc(r.email || r.phone || "")}</small>${tags}</td>
-      <td>${esc(clean(r.channel_first) || "Unknown")}${r.channel_last && r.channel_last!==r.channel_first ? `<small>last: ${esc(clean(r.channel_last))}</small>` : ""}</td>
-      <td>${esc(r.form || "")}<small>${esc(r.form_detail || "")}</small>${r.ad_name ? `<small>Ad: ${esc(r.ad_name)}</small>` : ""}${r.campaign ? `<small>${esc(r.campaign)}</small>` : ""}</td>
-      <td>${esc(r.msp_check || "–")}<small>${esc(r.arr || "")}</small></td>
-      <td>${dealA || "–"}<small>${esc([r.booked_by, r.ae].filter(Boolean).join(" → "))}${r.deal_won && r.deal_amount ? " · "+money(r.deal_amount)+" MRR" : ""}</small></td>
-      <td>${[hs, gl].filter(Boolean).join(" · ")}</td></tr>`;
+    const when = MON[d.getMonth()]+" "+d.getDate()+(r.lead_at ? ", "+new Date(r.lead_at).toLocaleTimeString("en-US", {hour:"numeric", minute:"2-digit", timeZone:"America/New_York"})+" ET" : "");
+    const f = (label, main, sub) => `<div class="ld-f"><dt>${label}</dt><dd>${main || "–"}${sub ? `<span>${sub}</span>` : ""}</dd></div>`;
+    const contact = [r.email, r.phone].filter(Boolean).map(esc).join(" · ");
+    return `<li class="ld-card${missed(r) ? " is-missed" : ""}${isPartial(r) ? " is-part" : ""}">
+      <div class="ld-top"><div class="ld-who"><b>${esc(r.name || "(no name)")}</b>${contact ? `<span>${contact}</span>` : ""}</div><div class="ld-when">${when}</div></div>
+      ${tags ? `<div class="ld-tags">${tags}</div>` : ""}
+      <dl class="ld-fields">
+        ${f("Traffic source", esc(clean(r.channel_first) || "Unknown"), r.channel_last && r.channel_last!==r.channel_first ? "Last touch: "+esc(clean(r.channel_last)) : "")}
+        ${f("Form", esc(r.form || ""), esc(r.form_detail || ""))}
+        ${r.ad_name || r.campaign ? f("Meta ad", esc(r.ad_name || ""), esc(r.campaign || "")) : ""}
+        ${f("MSP / revenue", esc(r.msp_check || ""), esc(r.arr || ""))}
+        ${f("Call booked", r.deal_id ? esc(r.deal_stage || "Deal") : "Not booked", esc([r.booked_by && "Booked by "+r.booked_by, r.ae && "AE "+r.ae].filter(Boolean).join(" · ")))}
+      </dl>
+      ${links ? `<div class="ld-links">${links}</div>` : ""}
+    </li>`;
   }
-  const HEAD = `<thead><tr><th>Date</th><th>Lead</th><th>Traffic source</th><th>Form / ad</th><th>MSP / revenue</th><th>Call booked</th><th></th></tr></thead>`;
+  const cards = rows => rows.length ? `<ul class="ld-cards">${rows.map(leadCard).join("")}</ul>` : `<p class="sc-note">No leads.</p>`;
   function renderList(){
     if(!LD.rows || LD.err) return;
     const p = gP(), q = LD.q.trim().toLowerCase();
@@ -210,17 +296,19 @@
     if(q) rows = rows.filter(r => [r.name, r.email, r.phone, r.domain].some(v => String(v||"").toLowerCase().includes(q)));
     rows = [...rows].sort((a, b) => (b.lead_at || b.lead_date).localeCompare(a.lead_at || a.lead_date));
     $("ldListT").textContent = "The leads ("+rows.length+")"+(LD.pick ? ": "+LD.pick : "");
-    const show = LD.all ? rows : rows.slice(0, 50);
-    $("ldList").innerHTML = `<div class="table-wrap"><table class="ib-tbl cl-tbl ld-list">${HEAD}<tbody>${show.length ? show.map(leadRow).join("") : `<tr><td class="empty" colspan="7">No leads.</td></tr>`}</tbody></table></div>`
-      + (rows.length > show.length ? `<button class="btn ghost ld-more" type="button" data-more="1">Show all ${rows.length}</button>` : "");
+    const show = LD.all ? rows : rows.slice(0, 30);
+    $("ldList").innerHTML = cards(show) + (rows.length > show.length ? `<button class="btn ghost ld-more" type="button" data-more="1">Show all ${rows.length}</button>` : "");
   }
 
+  // the shared popup is 520px wide; leads get a wide version, back to normal when it closes
   function openLeads(title, rows){
     rows = [...rows].sort((a, b) => (b.lead_at || b.lead_date).localeCompare(a.lead_at || a.lead_date));
     $("dlgTitle").textContent = title+" ("+rows.length+")";
     $("dlgSub").textContent = gP().label+(LD.pick ? " · "+LD.pick : "");
-    $("dlgList").innerHTML = `<div class="table-wrap ld-sec"><table class="ib-tbl cl-tbl ld-list">${HEAD}<tbody>${rows.map(leadRow).join("")}</tbody></table></div>`;
-    const d = $("dlg"); if(!d.open) d.showModal();
+    $("dlgList").innerHTML = `<div class="ld-sec ld-in-dlg">${cards(rows)}</div>`;
+    const d = $("dlg"); d.classList.add("ld-wide");
+    if(!d.dataset.ldHook){ d.dataset.ldHook = "1"; d.addEventListener("close", () => d.classList.remove("ld-wide")); }
+    if(!d.open) d.showModal();
   }
 
   loadLeads();

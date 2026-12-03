@@ -350,7 +350,10 @@
       commitDialsSet: sum(cd, 'commit_dials'),
       commitDialsDone: sum(cd, 'dials'),
       commitBookDays: cb.length,
-      commitBookKept: cb.filter(function (e) { return Number(e.booked) >= Number(e.commit_booked); }).length
+      commitBookKept: cb.filter(function (e) { return Number(e.booked) >= Number(e.commit_booked); }).length,
+      // Intro calls booked — self-reported at end of day (12-03). Days filled = days the box was saved, 0 included.
+      intro: sum(mtd, 'intro_booked'),
+      introDays: mtd.filter(function (e) { return has(e.intro_booked); }).length
     };
   }
 
@@ -417,8 +420,9 @@
       var keptClass = c.commitDialDays === 0 ? 'dim' : (c.commitDialKept === c.commitDialDays ? 'good' : 'warn');
       var keptCell = "<td class='" + keptClass + "'>" + c.commitDialKept + ' / ' + c.commitDialDays
         + "<span class='pctu'>" + (c.commitBookDays === 0 ? 'no call commits' : c.commitBookKept + ' / ' + c.commitBookDays + ' calls') + '</span></td>';
+      var tIntro = t && has(t.intro_booked) ? f0(t.intro_booked) : "<span class='dim'>&mdash;</span>";
       return '<tr><td>' + esc(x.rep) + '</td><td>' + f0(c.target) + '</td><td>' + f1(c.booked)
-        + '</td><td>' + f1(c.pace) + '</td><td>' + f1(c.behind)
+        + '</td><td>' + f0(c.intro) + "<span class='pctu'>today: " + tIntro + '</span></td><td>' + f1(c.pace) + '</td><td>' + f1(c.behind)
         + "</td><td style='text-align:center'><span class='pill " + (c.onPace ? "good'>On pace" : "bad'>Behind") + '</span></td>'
         + "<td class='req'>" + f0(c.dialDebt) + '</td>'
         + '<td>' + f0(c.stdDialsDay) + (c.floored ? "<span class='pctu'>floor</span>" : '') + '</td>'
@@ -449,11 +453,12 @@
     var mixHead = SPLIT.map(function (d) { return '<th>' + d.code + '</th>'; }).join('');
 
     v.innerHTML = "<div class='card'><h2>All reps &mdash; month to date</h2><div class='tablewrap'><table>"
-      + '<thead><tr><th>Rep</th><th>Target</th><th>Meetings booked</th><th>Pace</th><th>Behind</th>'
+      + '<thead><tr><th>Rep</th><th>Target</th><th>Meetings booked</th><th>Intro calls booked</th><th>Pace</th><th>Behind</th>'
       + "<th style='text-align:center'>Status</th><th>Dial debt</th><th>Standard dials/day</th><th>Current dials/day</th>"
       + "<th>Today's commit</th><th>Commits kept</th><th>Days logged</th><th>Dials per booking</th></tr></thead>"
       + '<tbody>' + paceRows + '</tbody></table></div>'
       + "<ul class='defs'>"
+      + '<li><strong>Intro calls booked</strong> &mdash; introductory calls the rep booked, as they reported them at the end of each day (month to date, with today underneath). Self-reported, separate from Meetings booked; a dash means today is not filled in yet.</li>'
       + '<li><strong>Pace / Behind</strong> &mdash; where the month says they should be by today (target &times; share of working days gone), and how many meetings they are short of it. Anyone less than half a meeting behind still shows <strong>On pace</strong>.</li>'
       + '<li><strong>Dial debt</strong> &mdash; the shortfall converted into dials: meetings behind &times; their dials per booking. This is the catch-up work they owe on top of a standard day. It shrinks with every meeting booked and grows every day they coast.</li>'
       + '<li><strong>Standard dials/day</strong> &mdash; what a normal day must look like to hit the monthly target: daily meetings target &times; dials per booking, or the <strong>' + f0(DIAL_FLOOR) + '-dial team minimum</strong> if the rate math asks for less. Marked <em>floor</em> when the minimum is what is showing &mdash; a rep converting well still owes the ' + f0(DIAL_FLOOR) + '.</li>'
@@ -684,7 +689,8 @@
         ? '<td>' + f0(e.dials) + '</td><td>' + f0(e.connects) + '</td><td>' + f0(e.completions) + '</td><td>' + f1(e.booked) + '</td>'
           + DISP.map(function (d) { return "<td class='dim'>" + f0(e[d.k]) + '</td>'; }).join('')
         : "<td colspan='14' style='text-align:left;color:var(--muted)'>not logged &mdash; click to backfill</td>";
-      return "<tr class='clickable' data-date='" + ds + "'><td>" + ds + '</td>' + commitCell + body + '</tr>';
+      var introCell = e && has(e.intro_booked) ? '<td>' + f0(e.intro_booked) + '</td>' : "<td class='dim'>&mdash;</td>";
+      return "<tr class='clickable' data-date='" + ds + "'><td>" + ds + '</td>' + commitCell + introCell + body + '</tr>';
     }).join('');
 
     function rateRow(label, id, value, logged) {
@@ -807,6 +813,8 @@
       + "<div class='stat'><div class='k'>Status</div><div class='v'><span class='pill " + (c.onPace ? "good'>On pace" : "bad'>Behind") + '</span></div></div>'
       + "<div class='stat'><div class='k'>Today's commitment</div>" + commitStat + '</div>'
       + "<div class='stat'><div class='k'>Meetings MTD</div><div class='v'>" + f1(c.booked) + " <span style='font-size:15px;color:var(--muted)'>of " + f0(c.target) + '</span></div></div>'
+      + "<div class='stat'><div class='k'>Intro calls MTD</div><div class='v'>" + f0(c.intro) + '</div>'
+        + "<div class='sub'>today: " + (todayEntry && has(todayEntry.intro_booked) ? f0(todayEntry.intro_booked) : 'not logged yet') + '</div></div>'
       + "<div class='stat'><div class='k'>Meetings behind</div><div class='v' style='color:var(--" + (c.onPace ? 'good' : 'bad') + ")'>" + f1(c.behind) + '</div></div>'
       + "<div class='stat'><div class='k'>Dial debt</div><div class='v' style='color:var(--" + (c.onPace ? 'good' : 'bad') + ")'>" + f0(c.dialDebt) + '</div></div>'
       + "<div class='stat'><div class='k'>Standard dials/day</div><div class='v'>" + f0(c.stdDialsDay) + '</div>'
@@ -822,6 +830,7 @@
       + "<div class='row'><label for='e-connects'>Connects</label><input type='number' min='0' step='1' id='e-connects'></div>"
       + "<div class='row'><label for='e-completions'>Conversations (30s)</label><input type='number' min='0' step='1' id='e-completions'></div>"
       + "<div class='row'><label for='e-booked'>Meetings booked (DB)</label><input type='number' min='0' step='0.5' id='e-booked'></div>"
+      + "<div class='row'><label for='e-intro'>Intro calls booked</label><input type='number' min='0' step='1' id='e-intro' placeholder='0'></div>"
       + "<div class='subhead'>What the connects turned into</div>"
       + outcomeInputs('mix')
       + "<div class='subhead'>Disqualified / redirected</div>"
@@ -851,10 +860,10 @@
       + mixCard
 
       + "<div class='card'><h2>This month's log &mdash; every working day</h2><div class='tablewrap'><table>"
-      + "<thead><tr><th>Date</th><th>Commit</th><th>Dials</th><th>Connects</th><th>Convos</th><th>Meetings</th>"
+      + "<thead><tr><th>Date</th><th>Commit</th><th>Intro calls</th><th>Dials</th><th>Connects</th><th>Convos</th><th>Meetings</th>"
       + DISP.map(function (d) { return "<th class='dim'>" + d.code + '</th>'; }).join('')
       + '</tr></thead><tbody>'
-      + (dayRows || "<tr><td colspan='16' style='text-align:center;color:var(--muted)'>Month has not started yet</td></tr>")
+      + (dayRows || "<tr><td colspan='17' style='text-align:center;color:var(--muted)'>Month has not started yet</td></tr>")
       + '</tbody></table></div>'
       + "<p class='hint'>Commit is what you promised that morning &mdash; green when the day's dials met it, red when they did not. Click any row to load that day into the form, including empty ones to backfill.</p></div>"
 
@@ -886,6 +895,7 @@
       document.getElementById('e-connects').value = e ? e.connects : '';
       document.getElementById('e-completions').value = e ? e.completions : '';
       document.getElementById('e-booked').value = e ? e.booked : '';
+      document.getElementById('e-intro').value = e && has(e.intro_booked) ? e.intro_booked : '';
       DISP.forEach(function (d) { document.getElementById(d.id).value = e ? e[d.k] : ''; });
       recon();
     }
@@ -911,7 +921,8 @@
         dials: document.getElementById('e-dials').value || 0,
         connects: document.getElementById('e-connects').value || 0,
         completions: document.getElementById('e-completions').value || 0,
-        booked: document.getElementById('e-booked').value || 0
+        booked: document.getElementById('e-booked').value || 0,
+        intro_booked: document.getElementById('e-intro').value
       };
       DISP.forEach(function (d) { body[d.k] = document.getElementById(d.id).value || 0; });
       api('/api/entry', body)

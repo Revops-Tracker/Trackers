@@ -7,6 +7,9 @@
           seg 5 core site / 4 paid lander / 3 city page / 2 CST site / 1 page unknown
           class msp | non | client | unclear | ""      stage = deal bucket on the hit day (rtb_hit_stage, v3 rule = RTB engine: live = disco <=45d or call/meeting/email <=30d)
      down [date, domain, t|c]                                             TVL added / contact added
+     resend [logged day, domain, original hit day, site, window from, window to, batch]   (12-03) hits re-sent to our engine later
+          (rtb_resend: 148 Nov MSPs lost to the pre-Nov 24 bridge bugs, re-sent Dec 3). Each goes back to its original hit day,
+          tagged "re-sent", and hit -> booked only counts books after the re-send.
    Loaded only on the Sales L10 (reporting.html). Rows sit in the Scorecard on the "Whole team" view. */
 const RTB_FROM = "2026-08-17";
 const RTB_SEG = {5:"Core site", 4:"Paid lander", 3:"City page", 2:"CST site", 1:"Page unknown"};
@@ -20,7 +23,11 @@ async function loadRtb(){
   if(!r.ok){ state.rtb = {ga:[], hits:[], down:[], failed:true}; renderScorecard(); return; }
   const ga = {d:[], w:new Map(), m:new Map()};
   (r.ga||[]).forEach(([g, start, grp, s, u])=>{ if(g==="d") ga.d.push({start, grp, s, u}); else ga[g].set(start+"|"+grp, {s, u}); });
-  const hits = (r.hits||[]).map(([d, dom, seg, cst, cls, stage, routed])=>({d, dom, seg, cst, cls, stage, routed}));
+  const hits = (r.hits||[]).map(([d, dom, seg, cst, cls, stage, routed, at])=>({d, dom, seg, cst, cls, stage, routed, at}));
+  // 12-03: re-sent hits back to their original day (only the hit inside the re-send window; a real visit that day stays)
+  const resend = new Map((r.resend||[]).map(([on, dom, orig, site, from, to])=>[dom, {on, orig, from:Date.parse(from), to:Date.parse(to)}]));
+  hits.forEach(h=>{ const x = resend.get(String(h.dom).replace(/^www\./, "")), t = Date.parse(h.at);
+    if(x && h.d===x.on && t >= x.from && t <= x.to){ h.d = x.orig; h.resent = x.on; } });
   const down = new Map();
   (r.down||[]).forEach(([d, dom, k])=>{ const x = down.get(dom) || {t:[], c:[]}; x[k].push(d); down.set(dom, x); });
   // new books per company domain (deal attrs carry the company domain), for hit -> booked
@@ -52,6 +59,7 @@ function scRtb(view, p){
     const c = by.get(h.dom);
     if(!c){ by.set(h.dom, {...h, first:h.d, routedAny:!!h.routed}); return; }
     c.seg = Math.max(c.seg, h.seg); c.cst = c.cst && h.cst;
+    if(h.resent && !c.resent) c.resent = h.resent;
     if(h.cls==="msp" || (!c.cls && h.cls)) c.cls = h.cls;
     if(!c.stage && h.stage) c.stage = h.stage;
     if(h.routed) c.routedAny = true;
@@ -63,14 +71,14 @@ function scRtb(view, p){
   const tvl = msp.filter(c=>later(c.dom, "t", c.first).length), con = jf.filter(c=>later(c.dom, "c", c.first).length);
   // hit -> booked: MSPs that weren't a live deal, a client or DQ'd on the hit day; a new book within 90 days after the first hit in the period
   const open = msp.filter(c=>["net_new","crm_no_deal","lost_deal","old_lost","stale_deal","long_term","missed_deal","reengage_deal"].includes(c.stage));
-  const bk = open.filter(c=>(state.rtb.books.get(c.dom)||[]).some(b=>b.d>=c.first && (Date.parse(b.d)-Date.parse(c.first))/864e5 <= RTB_DAYS));
+  const bk = open.filter(c=>(state.rtb.books.get(c.dom)||[]).some(b=>b.d>=(c.resent||c.first) && (Date.parse(b.d)-Date.parse(c.first))/864e5 <= RTB_DAYS));
   const vis = rtbVisitors(p, "all");
   return {
     p, vis, core:rtbVisitors(p, "core"), city:rtbVisitors(p, "city"), paid:rtbVisitors(p, "paid"),
     jf, cst, msp, non:jf.filter(c=>c.cls==="non"), unk:jf.filter(c=>c.cls!=="msp" && c.cls!=="non"),
     stage:k=>msp.filter(c=>(c.stage||"")===k || (k==="" && c.stage==="error")),
     routed:msp.filter(c=>c.routedAny), tvl, con, open, bk,
-    seg:s=>jf.filter(c=>c.seg===s),
+    seg:s=>jf.filter(c=>c.seg===s), resent:jf.filter(c=>c.resent),
   };
 }
 const rtbVisSub = v => v ? v.s.toLocaleString("en-US")+" sessions"+(v.exact ? "" : " · sum of daily uniques") : "";
@@ -81,12 +89,13 @@ const SC_RTB_ROWS = [
   {id:"rvc", rtb:true, label:"· core site pages", tip:"Visitors who landed on the main site (home, services, case studies, blog). Not city pages or paid landers.", f:x=>x.core ? x.core.u : null, sub:x=>rtbVisSub(x.core)},
   {id:"rvt", rtb:true, label:"· city pages", tip:"Visitors who landed on a 'top managed IT services in <city>' page. Mostly end-buyers, not MSPs.", f:x=>x.city ? x.city.u : null, sub:x=>rtbVisSub(x.city)},
   {id:"rvp", rtb:true, label:"· paid landers & funnel pages", tip:"Visitors who landed on ad landers and funnel pages (/fbrtg-, /grtg-, *-50-leads, gppc, /7d, /call, /book-, /thank-you).", f:x=>x.paid ? x.paid.u : null, sub:x=>rtbVisSub(x.paid)},
-  {id:"rco", rtb:true, core:true, list:"jf", label:"Companies identified", tip:"Companies our RTB engine received in the period (one per company per period): JF-site hits plus CST cross-seeds (MSPs seen on cloudsecuretech.com pages, which our engine routes the same way).", f:x=>x.jf.length, sub:x=>x.cst.length ? "incl. "+x.cst.length+" CST cross-seeds" : ""},
+  {id:"rco", rtb:true, core:true, list:"jf", label:"Companies identified", tip:"Companies our RTB engine received in the period (one per company per period): JF-site hits plus CST cross-seeds (MSPs seen on cloudsecuretech.com pages, which our engine routes the same way).", f:x=>x.jf.length, sub:x=>[x.cst.length ? "incl. "+x.cst.length+" CST cross-seeds" : "", x.resent.length ? x.resent.length+" re-sent later" : ""].filter(Boolean).join(" · ")},
   {id:"rcs", rtb:true, list:"seg5", label:"· on core site pages", tip:"Identified companies whose visit included a core site page (main site = JF lead if they are an MSP).", f:x=>x.seg(5).length},
   {id:"rcp", rtb:true, list:"seg4", label:"· on paid landers", tip:"Identified companies that only hit paid landers / funnel pages.", f:x=>x.seg(4).length},
   {id:"rct", rtb:true, list:"seg3", label:"· on city pages only", tip:"Identified companies that only hit city pages. An MSP here can still be a JF lead.", f:x=>x.seg(3).length},
   {id:"rcu", rtb:true, list:"seg1", label:"· page not recorded", tip:"Hit with no page recorded (low-intent hits with no contact).", f:x=>x.seg(1).length},
   {id:"rcst",rtb:true, list:"cst", label:"· CST site pages (cross-seed)", tip:"Companies identified on cloudsecuretech.com pages and sent to our engine as cross-seeds. Their traffic isn't in this GA property.", f:x=>x.cst.length},
+  {id:"rres",rtb:true, list:"resent", label:"· re-sent later (missed at the time)", tip:"MSP hits the bridge lost before the Nov 24 fixes, re-sent to our engine on Dec 3. Counted on their original hit day; hit → booked only counts calls booked after the re-send.", f:x=>x.resent.length},
   {id:"rmsp",rtb:true, core:true, list:"msp", label:"MSPs", tip:"Identified companies the MSP scrubber confirmed as MSPs.", f:x=>x.msp.length, sub:x=>rtbOfN(x.msp.length, x.jf.length, "identified")},
   {id:"rnon",rtb:true, list:"non", label:"Not MSPs", tip:"Identified companies the scrubber says are not MSPs (end-buyers, vendors, ISPs, bots).", f:x=>x.non.length},
   {id:"runk",rtb:true, list:"unk", label:"Unclear / clients / not classified", tip:"Scrubber unsure, existing clients, or not classified yet.", f:x=>x.unk.length},
@@ -115,11 +124,11 @@ SC_ROWS = eraPick(SC_ROWS_ALL);
 function rtbList(m, x){
   const L = m.list; let list = [];
   if(L==="jf") list = x.jf; else if(L==="msp") list = x.msp; else if(L==="non") list = x.non; else if(L==="unk") list = x.unk;
-  else if(L==="routed") list = x.routed; else if(L==="tvl") list = x.tvl; else if(L==="con") list = x.con; else if(L==="cst") list = x.cst;
+  else if(L==="routed") list = x.routed; else if(L==="tvl") list = x.tvl; else if(L==="con") list = x.con; else if(L==="cst") list = x.cst; else if(L==="resent") list = x.resent;
   else if(L==="bk") list = x.open; else if(L.startsWith("seg")) list = x.seg(+L.slice(3)); else if(L.startsWith("st:")) list = x.stage(L.slice(3));
   const booked = new Set(x.bk.map(c=>c.dom));
   const li = c => { const t = (state.rtb.down.get(c.dom)||{t:[]}).t.filter(d=>d>=c.first)[0];
-    return `<li class="deal"><div><b>${esc(c.dom)}</b> <small>${rtbDay(c.first)} · ${RTB_SEG[c.seg]} · ${RTB_CLASS[c.cls||""]}${c.cls==="msp" ? " · "+RTB_STAGE[c.stage||""] : ""}${t ? " · TVL "+rtbDay(t) : ""}${L==="bk" && booked.has(c.dom) ? " · <b>booked</b>" : ""}</small></div></li>`; };
+    return `<li class="deal"><div><b>${esc(c.dom)}</b> <small>${rtbDay(c.first)} · ${RTB_SEG[c.seg]} · ${RTB_CLASS[c.cls||""]}${c.cls==="msp" ? " · "+RTB_STAGE[c.stage||""] : ""}${c.resent ? " · <b>re-sent "+rtbDay(c.resent)+"</b>" : ""}${t ? " · TVL "+rtbDay(t) : ""}${L==="bk" && booked.has(c.dom) ? " · <b>booked</b>" : ""}</small></div></li>`; };
   document.getElementById("dlgTitle").textContent = m.label.replace(/^· /,"")+" ("+list.length+")";
   document.getElementById("dlgSub").textContent = (x.p.label || (x.p.start+" to "+x.p.end))+". One line per company; the first hit in the period is shown.";
   const groups = L==="bk" ? [["Booked a call", list.filter(c=>booked.has(c.dom))], ["Not booked (yet)", list.filter(c=>!booked.has(c.dom))]] : [[null, list]];

@@ -6,7 +6,8 @@
    Data: lb-auto GET /cst = Supabase cst_l10_payload() (refreshed daily: n8n gZFVkzX152rvAGc6 at 7:50, product hits at 7:30).
      hits [day, domain, streams, high intent, visitor confirmed, person email, first time, stage, business line, touch at,
            touch type, touched by, soft FTA booked day, client meeting booked day, first TVL-added day, queued day, left queue as, left day]
-     src  [day, site jf|cst, domain, sources, flags]  every CST-site company + every JF-site company the product scored not MSP.
+     src  [day, site jf|cst, domain, sources, flags, bridge gate, employees]  every CST-site company + every JF-site company the product scored not MSP.
+     excl [day, domain, reason, detail, stream]  CST engine exclusions (cst_engine_exclusions, from 12-03).
           flags: 1 product MSP, 2 person email, 4 seen before, 8 already a product lead, 16 reached the CST engine,
           32 reached it as a JF cross-seed, 64 US/Canada, 128 elsewhere, 256 reached the JF engine as a CST cross-seed */
 (function(){
@@ -33,6 +34,27 @@ const STAGES = [
 ];
 const SK = Object.fromEntries(STAGES.map(s=>[s.k, s]));
 const STREAM = { cst_rtb:"CST site", jf_cross_seed_standard:"JF cross-seed · standard", jf_cross_seed_high:"JF cross-seed · high intent" };
+/* 12-03 (Vianney: "be specific in what's been excluded ... not that they didn't reach, but that they were actively excluded"):
+   why a CST prospect never reached the CST engine. Bridge rules (n8n tchdb48F6TpJ4081) come from rtb_src_hits.gate; engine stops
+   come from cst_engine_exclusions (logged from Dec 3). Order = which reason wins when a company has several in the period. */
+const WHY = [
+  {k:"eng",  l:"Sent to the CST engine, excluded there", tip:"The bridge sent it; the CST engine stopped it on purpose before logging it (reason below)."},
+  {k:"unk",  l:"Sent to the CST engine, no reason recorded", tip:"The bridge sent it and the engine didn't log it. Engine exclusions are only recorded from Dec 3, so older ones show here."},
+  {k:"lead", l:"Already a lead in the product DB", tip:"The bridge never re-sends a company already in the product leads table (no repeat-visit path for non-MSPs)."},
+  {k:"jf_not_directory", l:"JF-site visit, not a directory page", tip:"The bridge only cross-seeds JF-site non-MSP visits to directory pages (top-managed-…)."},
+  {k:"no_email_client_lp", l:"No email · on a client's landing page", tip:"Company-only hits on a client LP (/lp/client/page) are left out."},
+  {k:"no_email_not_buying_page", l:"No email · not a buying page", tip:"Company-only hits must be on a CST buying page: /it-services/, contact, pricing, quote, assessment, get-started, /lp/ or the homepage."},
+  {k:"no_email_geo", l:"No email · outside US/Canada", tip:"Company-only hits must be US/Canada (or unknown country)."},
+  {k:"no_email_size", l:"No email · outside 20–500 employees", tip:"Company-only hits must have 20 to 500 employees."},
+  {k:"no_email_no_size", l:"No email · employee count unknown", tip:"Company-only hits with no employee count fail the 20–500 check."},
+];
+const WK = Object.fromEntries(WHY.map(w=>[w.k, w]));
+const ENG = { no_domain:"No domain", wrong_country:"Visitor outside US/Canada", jf_client:"Already a JF client", msp_to_jf:"Scored MSP, handed to JF",
+  perm_excluded:"Permanently excluded in HubSpot", size_geo:"Outside 20–500 employees or US/Canada", business_line_jf:"Company belongs to JF",
+  enrich_timeout:"Size/location lookup timed out", non_icp_title:"Title not ICP: company routed, no contact created" };
+const PRE_LOG = new Set(["no_domain","wrong_country","jf_client","msp_to_jf"]);              // stops before the engine logs the hit
+const POST_LOG = new Set(["perm_excluded","size_geo","business_line_jf","enrich_timeout"]);  // logged, then stopped: not routable
+const exFor = (dom, a, b, set) => ((S.data.ex.get(dom))||[]).filter(e=>e.d >= a && e.d <= b && (!set || set.has(e.reason)));
 const S = { data:null, view:"week", site:"all", idx:1, open:null, err:"" };
 
 /* ---------- dates + business time (Toronto, 9-6 weekdays) ---------- */
@@ -96,7 +118,9 @@ function cohort(p){
   const all = [...by.values()].filter(siteOk), now = Date.now();
   all.forEach(c=>{
     const st = SK[c.stage||""] || SK[""];
-    c.route = st.route;
+    c.stop = exFor(c.dom, c.first, p.end, POST_LOG)[0] || null;      // engine logged it, then excluded it on purpose
+    c.noIcp = exFor(c.dom, c.first, p.end, new Set(["non_icp_title"])).length > 0;
+    c.route = st.route && !c.stop;
     c.hitMs = Date.parse(c.at || (c.first+"T12:00:00-05:00"));
     c.touchMs = c.touch ? Date.parse(c.touch) : null;
     c.biz = c.touchMs ? bizMins(c.hitMs, c.touchMs) : null;
@@ -107,7 +131,7 @@ function cohort(p){
     c.introOk = win(c.intro); c.clientOk = win(c.client);
   });
   const act = all.filter(c=>c.route);
-  return { all, act, notRoute:all.filter(c=>!c.route), tvl:act.filter(c=>c.tvl), queued:act.filter(c=>c.queued && !c.tvl),
+  return { all, act, notRoute:all.filter(c=>!c.route && !c.stop), stopped:all.filter(c=>c.stop), noIcp:all.filter(c=>c.noIcp), tvl:act.filter(c=>c.tvl), queued:act.filter(c=>c.queued && !c.tvl),
     worked:act.filter(c=>c.touchMs), due:act.filter(c=>c.dueYet), fast:act.filter(c=>c.fast),
     intro:act.filter(c=>c.introOk), client:act.filter(c=>c.clientOk), booked:act.filter(c=>c.introOk || c.clientOk) };
 }
@@ -119,21 +143,29 @@ function srcCohort(p){
     if(S.site==="cst" && r.site!=="cst") return;
     if(S.site==="jf" && r.site!=="jf") return;
     let c = by.get(r.dom);
-    if(!c){ c = {dom:r.dom, first:r.d, f0:r.f, f:0, sites:new Set(), srcs:new Set(), days:0}; by.set(r.dom, c); }
+    if(!c){ c = {dom:r.dom, first:r.d, last:r.d, f0:r.f, f:0, sites:new Set(), srcs:new Set(), gates:new Set(), emp:0, days:0}; by.set(r.dom, c); }
     c.days++; c.f |= r.f; c.sites.add(r.site); r.srcs.forEach(s=>c.srcs.add(s));
+    if(r.gate) c.gates.add(r.gate); if(r.emp > c.emp) c.emp = r.emp;
     if(r.d < c.first){ c.first = r.d; c.f0 = r.f; }
+    if(r.d > c.last) c.last = r.d;
   });
   const all = [...by.values()];
   all.forEach(c=>{
     c.msp = !!(c.f & F.MSP) && c.sites.has("cst");   // a JF-site MSP is JF's (only JF-site non-MSPs are in this list)
     c.seen = !!(c.f0 & F.SEEN); c.lead = !!(c.f0 & F.LEAD); c.emailP = !!(c.f & F.EMAIL);
     c.reached = !!(c.f & F.CST); c.viaXs = !!(c.f & F.XS); c.toJf = !!(c.f & F.JF);
-    c.branch = c.lead ? "lead" : c.emailP ? "email" : "noemail";
+    c.why = null; c.eng = null;
+    if(!c.msp && !c.reached){
+      if(c.gates.has("email") || c.gates.has("fit")){
+        c.eng = exFor(c.dom, add(c.first,-1), add(c.last,3), PRE_LOG)[0] || null;
+        c.why = c.eng ? "eng" : "unk";
+      } else c.why = WHY.slice(2).find(w=>c.gates.has(w.k))?.k || "unk";
+    }
   });
-  const pros = all.filter(c=>!c.msp), msp = all.filter(c=>c.msp);
-  return { all, msp, mspToJf:msp.filter(c=>c.toJf), pros, seen:all.filter(c=>c.seen),
-    lead:pros.filter(c=>c.branch==="lead"), noemail:pros.filter(c=>c.branch==="noemail"), email:pros.filter(c=>c.branch==="email"),
-    reached:pros.filter(c=>c.reached) };
+  const pros = all.filter(c=>!c.msp), msp = all.filter(c=>c.msp), out = pros.filter(c=>!c.reached);
+  const byWhy = Object.fromEntries(WHY.map(w=>[w.k, out.filter(c=>c.why===w.k)]));
+  return { all, msp, mspToJf:msp.filter(c=>c.toJf), pros, seen:all.filter(c=>c.seen), out, byWhy,
+    excluded:out.filter(c=>c.why!=="unk"), reached:pros.filter(c=>c.reached) };
 }
 
 /* ---------- render ---------- */
@@ -147,14 +179,13 @@ function render(){
   const x = cohort(p), y = srcCohort(p);
   const med = median(x.worked.map(c=>c.biz));
   const P1 = Math.max(1, y.all.length), P2 = Math.max(1, x.all.length);
-  const lost = y.pros.length - y.reached.length;
-  const leakOf = L => L.filter(c=>!c.reached).length;
-  const lostWhy = [leakOf(y.lead) ? leakOf(y.lead)+" already a lead in the product DB" : "", leakOf(y.noemail) ? leakOf(y.noemail)+" with no contact email" : "",
-    leakOf(y.email) ? leakOf(y.email)+" with an email" : ""].filter(Boolean).join(", ");
+  const lost = y.out.length, unk = y.byWhy.unk.length;
+  const engWhy = L => { const n = {}; L.forEach(c=>{ const k = (c.eng||c.stop||{}).reason; if(k) n[k] = (n[k]||0)+1; });
+    return Object.keys(n).sort((a,b)=>n[b]-n[a]).map(k=>(ENG[k]||k)+": "+n[k]).join(" · "); };
   const prodDoms = new Set(y.pros.map(c=>c.dom)), engNotSeen = x.all.filter(c=>!prodDoms.has(c.dom)).length;
   const byStream = k => x.all.filter(c=>c.streams.has(k)).length;
   const streamLine = Object.keys(STREAM).map(k=>byStream(k) ? STREAM[k]+" "+byStream(k) : "").filter(Boolean).join(" · ");
-  const notChecked = x.all.filter(c=>!c.stage).length;
+  const notChecked = x.all.filter(c=>!c.stage && !c.stop).length;
   const fastBase = x.due.length;
   const tiles = [
     {n:y.pros.length.toLocaleString("en-US"), l:"CST prospects identified", s:"companies the product team scored not MSP"+(S.site!=="jf" && y.msp.length ? " · "+y.msp.length+" CST-site MSPs go to JF" : "")},
@@ -173,17 +204,22 @@ function render(){
     S.site!=="jf" ? {k:"msp", l:"CST-site MSPs, sent to JF as cross-seeds", n:y.msp.length, of:y.all.length, list:y.msp, src:true, max:P1, cls:"sub info",
       sub:y.mspToJf.length+" of them reached the JF engine (see the JF RTB report, CST cross-seeds). Not CST prospects."} : null,
     {k:"pros", l:"CST prospects (scored not MSP)", n:y.pros.length, of:y.all.length, list:y.pros, src:true, max:P1},
-    {k:"lead", l:"Already a lead in the product DB", n:y.lead.length, of:y.pros.length, list:y.lead, src:true, max:P1, cls:"sub"+(leakOf(y.lead)?" leak":""), sub:leakOf(y.lead)+" of them never reached the CST engine", warn:leakOf(y.lead)},
-    {k:"noemail", l:"No contact email (company only)", n:y.noemail.length, of:y.pros.length, list:y.noemail, src:true, max:P1, cls:"sub"+(leakOf(y.noemail)?" leak":""), sub:leakOf(y.noemail)+" of them never reached the CST engine", warn:leakOf(y.noemail)},
-    {k:"email", l:"With a contact email", n:y.email.length, of:y.pros.length, list:y.email, src:true, max:P1, cls:"sub", sub:leakOf(y.email) ? leakOf(y.email)+" never reached the CST engine" : "All reached the CST engine", warn:leakOf(y.email)},
     {k:"reached", l:"Reached the CST engine", n:y.reached.length, of:y.pros.length, list:y.reached, src:true, max:P1,
-      sub:lost ? lost+" prospects never reached it ("+lostWhy+")"+(S.site!=="cst" ? " · JF-site ones arrive as JF cross-seeds" : "") : "Every prospect reached it", warn:lost},
+      sub:lost ? (lost-unk)+" excluded on purpose (reasons below)"+(unk ? " · "+unk+" with no reason recorded" : "") : "Every prospect reached it", warn:unk},
+    lost ? {k:"out", l:"Excluded before the CST engine", n:lost, of:y.pros.length, list:y.out, src:true, max:P1, cls:"sub info",
+      sub:"Each company counted once, under the first reason that applies"} : null,
+    ...WHY.map(w=>{ const L = y.byWhy[w.k]; if(!L.length) return null;
+      return {k:"why_"+w.k, l:w.l, n:L.length, of:y.pros.length, list:L, src:true, max:P1, cls:"sub"+(w.k==="unk"?" leak":""), tip:w.tip,
+        sub:w.k==="eng" ? engWhy(L) : w.tip, warn:w.k==="unk" ? L.length : 0}; }),
     {div:"Inside the CST engine"},
     {k:"recv", l:"Companies logged by the CST engine", n:x.all.length, list:x.all, max:P2,
       sub:(streamLine ? streamLine+" · " : "")+x.all.filter(c=>c.email).length+" with a person email, "+x.all.filter(c=>c.vc).length+" visitor confirmed, "+x.all.filter(c=>c.high).length+" high intent"+
         (engNotSeen ? " · "+engNotSeen+" not in the product list above this "+UNIT() : "")},
+    x.stopped.length ? {k:"stopped", l:"Excluded by the CST engine after logging", n:x.stopped.length, of:x.all.length, list:x.stopped, max:P2, cls:"sub info",
+      sub:engWhy(x.stopped)} : null,
     {k:"act", l:"Routable to a rep", n:x.act.length, of:x.all.length, list:x.act, max:P2,
-      sub:(x.notRoute.length-notChecked)+" already had a soft FTA, client meeting or won deal"+(notChecked ? " · "+notChecked+" not checked yet (the 7:50 job catches up)" : "")},
+      sub:(x.notRoute.length-notChecked)+" already had a soft FTA, client meeting or won deal"+(x.stopped.length ? " · "+x.stopped.length+" excluded by the engine" : "")+
+        (notChecked ? " · "+notChecked+" not checked yet (the 7:50 job catches up)" : "")+(x.noIcp.length ? " · "+x.noIcp.length+" routed without a contact (title not ICP)" : "")},
     {k:"tvl", l:"Contacts verified (TVL) and handed over", n:x.tvl.length, of:x.act.length, list:x.tvl, max:P2,
       sub:x.queued.length ? x.queued.length+" queued for TVL, not verified yet" : "TVL digest (cst-tvl-digest) after the hit", warn:0},
     {k:"worked", l:"Worked (call, email or meeting after the hit)", n:x.worked.length, of:x.act.length, list:x.worked, max:P2, sub:(x.act.length-x.worked.length)+" with no touch yet", warn:x.act.length-x.worked.length},
@@ -195,7 +231,7 @@ function render(){
   const stepRow = s => {
     if(s.div) return '<li class="wf-div">'+h(s.div)+'</li>';
     const w = Math.max(2, Math.round(100*(s.n||0)/Math.max(1, s.max||1)));
-    return '<li class="wf-step'+(s.cls?" "+s.cls:"")+'">'+
+    return '<li class="wf-step'+(s.cls?" "+s.cls:"")+'"'+(s.tip?' title="'+h(s.tip)+'"':'')+'>'+
       '<button type="button" class="wf-stepbtn" data-step="'+s.k+'" aria-expanded="'+(S.open===s.k)+'">'+
       '<span class="wf-l">'+h(s.l)+(s.sub?'<small class="'+(s.warn?"warn":"")+'">'+h(s.sub)+'</small>':'')+'</span>'+
       '<span class="wf-bar"><span style="width:'+w+'%"></span></span>'+
@@ -227,6 +263,8 @@ function render(){
     (whoRows ? '<h3 class="wf-h3">Who made the first touch</h3><div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Rep</th><th>First touches</th><th>Within 1 business day</th><th>Median time</th><th>How</th></tr></thead><tbody>'+whoRows+'</tbody></table></div>' : '')+
     '<p class="wf-foot">Before the CST engine: every company the product team identified on '+(S.site==="all" ? "cloudsecuretech.com, plus the jumpfactor.net companies it scored not MSP (the JF → CST cross-seed candidates)," : S.site==="cst" ? "cloudsecuretech.com" : "jumpfactor.net that it scored not MSP (JF cross-seed candidates)")+' in the period. CST-site MSPs are sent to JF as cross-seeds and are counted in the JF RTB report. '+
     'Reached = the CST engine logged the company (CST Daily Unique RTB Hits) from the day before to 3 days after the hit. '+
+    'Excluded = left out on purpose: by the routing bridge (already a product lead; JF-site visit that isn\'t a directory page; no contact email and not 20–500 employees, not US/Canada, or not on a CST buying page), '+
+    'or by the CST engine itself (wrong country, JF client, scored MSP, permanently excluded, size/location, JF\'s business line, lookup timeout; recorded from Dec 3). '+
     'Inside the CST engine: companies the CST engine logged in the period (CST-site keepers and JF cross-seeds), one line per company, followed to today. '+
     'CST pipeline on the hit day = its CST Service pipeline deals created before the hit day, by their stage today. '+
     'Worked = the first call (any attempt), outgoing email or meeting logged on the company in HubSpot after the hit, by anyone. Business time: 9am to 6pm Toronto, Monday to Friday (1 day = 9 hours). '+
@@ -237,10 +275,12 @@ function listSrcHtml(list){
   if(!list || !list.length) return '<div class="wf-list"><p class="wf-none">None</p></div>';
   const L = list.slice().sort((a,b)=>a.first<b.first?1:a.first>b.first?-1:a.dom<b.dom?-1:1), CAP = 400;
   const yes = v => v ? "Yes" : "–";
-  return '<div class="wf-list"><table class="wf-tbl small"><thead><tr><th>Company</th><th>First hit</th><th>Site</th><th>Sources</th><th>MSP</th><th>Visited before</th><th>Already a lead</th><th>Contact email</th><th>Reached CST engine</th></tr></thead><tbody>'+
+  const whyTxt = c => c.why==="eng" ? "Excluded by the engine: "+h(ENG[c.eng.reason]||c.eng.reason)+(c.eng.detail ? ' <small>'+h(c.eng.detail)+'</small>' : '')
+    : c.why ? (c.why==="unk" ? '<span class="warn">'+h(WK.unk.l)+'</span>' : "Excluded: "+h(WK[c.why].l)) : "–";
+  return '<div class="wf-list"><table class="wf-tbl small"><thead><tr><th>Company</th><th>First hit</th><th>Site</th><th>Sources</th><th>Employees</th><th>MSP</th><th>Visited before</th><th>Already a lead</th><th>Contact email</th><th>Reached CST engine</th></tr></thead><tbody>'+
     L.slice(0, CAP).map(c=>'<tr><td><b>'+h(c.dom)+'</b></td><td>'+lbl(c.first)+(c.days>1?' <small>+'+(c.days-1)+' days</small>':'')+'</td><td>'+[...c.sites].map(s=>s==="cst"?"CST":"JF").join(", ")+'</td>'+
-      '<td>'+h([...c.srcs].map(s=>s.replace(/^SRC-/,"")).join(", ")||"–")+'</td><td>'+(c.msp?"Yes (→ JF"+(c.toJf?"":", not reached")+")":"–")+'</td><td>'+yes(c.seen)+'</td><td>'+(c.lead?'<span class="warn">Yes</span>':"–")+'</td><td>'+yes(c.emailP)+'</td>'+
-      '<td>'+(c.msp?"–":c.reached?(c.viaXs?"Yes · JF cross-seed":"Yes"):'<span class="warn">No</span>')+'</td></tr>').join("")+
+      '<td>'+h([...c.srcs].map(s=>s.replace(/^SRC-/,"")).join(", ")||"–")+'</td><td>'+(c.emp ? c.emp.toLocaleString("en-US") : "–")+'</td><td>'+(c.msp?"Yes (→ JF"+(c.toJf?"":", not reached")+")":"–")+'</td><td>'+yes(c.seen)+'</td><td>'+(c.lead?"Yes":"–")+'</td><td>'+yes(c.emailP)+'</td>'+
+      '<td>'+(c.msp?"–":c.reached?(c.viaXs?"Yes · JF cross-seed":"Yes"):whyTxt(c))+'</td></tr>').join("")+
     '</tbody></table>'+(L.length > CAP ? '<p class="wf-none">Showing the latest '+CAP+' of '+L.length.toLocaleString("en-US")+'.</p>' : '')+'</div>';
 }
 function listHtml(list){
@@ -252,7 +292,7 @@ function listHtml(list){
       const tv = c.tvl ? "verified "+lbl(c.tvl) : c.queued ? (c.leftAs ? "queued "+lbl(c.queued)+", left as "+h(c.leftAs) : "queued "+lbl(c.queued)) : "–";
       const bk = [c.introOk ? "soft FTA "+lbl(c.intro) : "", c.clientOk ? "client meeting "+lbl(c.client) : ""].filter(Boolean).join(", ") || "–";
       return '<tr><td><b>'+h(c.dom)+'</b>'+(c.bl && c.bl!=="CST" ? ' <small>'+h(c.bl)+'</small>' : '')+'</td><td>'+lbl(c.first)+(c.hits>1?' <small>+'+(c.hits-1)+'</small>':'')+'</td>'+
-        '<td>'+[...c.streams].map(s=>h(STREAM[s]||s)).join(", ")+(c.vc?' <small>visitor confirmed</small>':'')+'</td><td>'+h(st.label)+'</td><td>'+tv+'</td><td>'+t+'</td><td>'+bk+'</td></tr>'; }).join("")+
+        '<td>'+[...c.streams].map(s=>h(STREAM[s]||s)).join(", ")+(c.vc?' <small>visitor confirmed</small>':'')+'</td><td>'+(c.stop ? "Excluded by the engine: "+h(ENG[c.stop.reason]||c.stop.reason)+(c.stop.detail ? ' <small>'+h(c.stop.detail)+'</small>' : '') : h(st.label))+(c.noIcp ? ' <small>no contact (title not ICP)</small>' : '')+'</td><td>'+tv+'</td><td>'+t+'</td><td>'+bk+'</td></tr>'; }).join("")+
     '</tbody></table>'+(L.length > CAP ? '<p class="wf-none">Showing the latest '+CAP+' of '+L.length.toLocaleString("en-US")+'.</p>' : '')+'</div>';
 }
 
@@ -265,8 +305,10 @@ async function load(){
     if(!r.ok || j.ok===false) throw new Error(j.error || "Request failed ("+r.status+")");
     const hits = (j.hits||[]).map(([d, dom, srcs, high, vc, email, at, stage, bl, touch, ttype, tby, intro, client, tvl, queued, leftAs, leftD])=>
       ({d, dom, streams:new Set(String(srcs||"").split(",").filter(Boolean)), high, vc, email, at, stage, bl, touch, ttype, tby, intro, client, tvl, queued, leftAs, leftD}));
-    const src = (j.src||[]).map(([d, site, dom, s, f])=>({d, site, dom, srcs:String(s||"").split(",").filter(Boolean), f:+f||0}));
-    S.data = {hits, src};
+    const src = (j.src||[]).map(([d, site, dom, s, f, gate, emp])=>({d, site, dom, srcs:String(s||"").split(",").filter(Boolean), f:+f||0, gate:gate||"", emp:+emp||0}));
+    const ex = new Map();
+    (j.excl||[]).forEach(([d, dom, reason, detail, stream])=>{ (ex.get(dom) || ex.set(dom, []).get(dom)).push({d, reason, detail, stream}); });
+    S.data = {hits, src, ex};
   }catch(e){ S.err = e.message; }
   render();
 }

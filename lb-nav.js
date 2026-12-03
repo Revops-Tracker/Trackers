@@ -24,6 +24,7 @@
     {id:"rv",  label:"Revenue",   kind:"sc", rows:ROWS.rv, title:"Revenue", relabel:{"Revenue":"Closed business"}, desc:"Deals closed won, the monthly revenue they bring, and close rates."},
     {id:"pp",  label:"People",    kind:"o",  title:"People", desc:"One row per person or channel: each BDR, each AE, and each inbound channel."},
     {id:"cl",  label:"Deals",     kind:"o",  title:"Deals", desc:"The deals behind the numbers. Filter by lead type, UTM or revenue band; see close rate by revenue band, why deals were DQ'd or lost, and how long deals take to close."},
+    {id:"ld",  label:"Leads",     kind:"o",  title:"Leads", desc:"Every inbound lead since Jan 1, by traffic source, form or Meta ad: how many were MSPs, booked a call and closed, and any no BDR was sent. Replaces the MSP Lead Tracker sheet."},
     {id:"tr",  label:"Trends",    kind:"o",  title:"Trends", desc:"The same numbers as charts over time."},
     {id:"cmp", label:"Old vs 3-call close", kind:"o", title:"Old vs 3-call close", desc:"The old sales process next to the new 3-call close."},
     {id:"rw",  label:"To review", kind:"rw", title:"To review", desc:"Things only a person can settle. Accepting a deal here writes to HubSpot; settling a cancel here changes the leaderboard."},
@@ -80,7 +81,7 @@
   (typeof SC_ROWS_ALL !== "undefined" ? SC_ROWS_ALL : []).forEach(m=>{ if(!m.id || !m.label || seen.has(m.label)) return; const t = tabOfRow(m.id); if(!t) return; seen.add(m.label); IDX.push({label:m.label, tab:t, row:m.label}); });
   [["Call length vs show-up","cs","#ctPanel"],["Call length","cs","#ctPanel"],["Booking call length","cs","#ctPanel"],["Who cancelled (ours or theirs)","su",null],["Deals to review (ARR, DQ, closed lost)","rw",null],["Cancelled calls to settle","rw",null],
    ["Close rate by revenue band","cl","#bnTables"],["Why deals were DQ'd or lost","cl","#dqTables"],["Time and calls to close","cl","#tcTiles"],
-   ["BDRs, one row per rep","pp",null],["AEs, one row per AE","pp",null],["Inbound channels","pp",null],["Charts over time","tr",null],["Old vs 3-call close","cmp",null]]
+   ["BDRs, one row per rep","pp",null],["AEs, one row per AE","pp",null],["Inbound channels","pp",null],["Charts over time","tr",null],["Inbound leads by traffic source","ld","#ldTbl"],["Leads by Meta ad / campaign","ld","#ldTbl"],["Missed inbound leads","ld","#ldTiles"],["Old vs 3-call close","cmp",null]]
     .forEach(([label,tab,sel])=>IDX.push({label,tab,sel}));
   $("nnList").innerHTML = IDX.map(x=>`<option value="${esc(x.label)}">${esc((TABS.find(t=>t.id===x.tab)||{}).label||"")}</option>`).join("");
   function flash(el, row){ if(!el) return; el.scrollIntoView({block:"center", behavior:"smooth"}); const c = row ? "nn-flash" : "nn-flash-box"; el.classList.add(c); setTimeout(()=>el.classList.remove(c), 2300); }

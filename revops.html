@@ -348,6 +348,36 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
 :is(#wfSec,#cstSec) .wf-step.leak .wf-bar span{background:var(--behind)}
 :is(#wfSec,#cstSec) .wf-step.info .wf-bar span{background:var(--fill-soft)}
 :is(#wfSec,#cstSec) .wf-tbl td.leak{color:var(--behind)}
+/* JF RTB report 12-03: website -> companies -> MSPs -> reached flow, how-well-we-know bar, named exclusions */
+#wfSec .wf-lede{margin:-4px 0 8px;font-size:13px;color:var(--muted)}
+#wfSec .wf-flow{display:grid;grid-template-columns:1fr minmax(90px,130px) 1fr minmax(90px,130px) 1fr minmax(90px,130px) 1fr;align-items:stretch;margin-bottom:12px}
+#wfSec .wf-flow.n3{grid-template-columns:1fr minmax(90px,130px) 1fr minmax(90px,130px) 1fr}
+#wfSec .wf-fc{background:var(--panel);border:1px solid var(--line);border-radius:14px;min-width:0}
+#wfSec .wf-fcbtn{display:flex;flex-direction:column;gap:3px;width:100%;height:100%;padding:14px 16px;border:0;border-radius:14px;background:transparent;color:inherit;font:inherit;text-align:left}
+#wfSec button.wf-fcbtn{cursor:pointer}
+#wfSec button.wf-fcbtn:hover{background:color-mix(in srgb,var(--fill) 5%,var(--panel))}
+#wfSec button.wf-fcbtn[aria-expanded="true"]{box-shadow:inset 0 0 0 2px var(--fill)}
+#wfSec .wf-fcn{font-family:var(--display);font-weight:700;font-size:32px;line-height:1;font-variant-numeric:tabular-nums}
+#wfSec .wf-fc.ahead .wf-fcn{color:var(--ahead)} #wfSec .wf-fc.behind .wf-fcn{color:var(--behind)}
+#wfSec .wf-fct{font-weight:600;font-size:14px;margin:4px 0 2px}
+#wfSec .wf-fcs{font-size:12px;color:var(--muted);line-height:1.35}
+#wfSec .wf-arr{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:0 8px;text-align:center;font-size:11.5px;line-height:1.3;color:var(--muted)}
+#wfSec .wf-arr::before{content:"→";font-size:22px;line-height:1;color:var(--muted)}
+#wfSec .wf-panel{margin:0 0 12px;padding-top:12px}
+#wfSec .wf-know{padding:14px 18px;margin-bottom:4px}
+#wfSec .wf-know h4{margin:0 0 10px;font-size:15px;font-weight:600}
+#wfSec .wf-know .wf-list{padding:12px 0 0}
+#wfSec .wf-stack{display:flex;gap:2px;height:18px;border-radius:6px;overflow:hidden;background:var(--panel)}
+#wfSec .wf-stack span{display:block;height:100%;min-width:3px}
+#wfSec .wf-legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+#wfSec .wf-chip{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
+#wfSec .wf-chip:hover:not(:disabled){background:color-mix(in srgb,var(--fill) 5%,var(--panel))}
+#wfSec .wf-chip:disabled{cursor:default;opacity:.55}
+#wfSec .wf-chip[aria-expanded="true"]{border-color:var(--fill);box-shadow:inset 0 0 0 1px var(--fill)}
+#wfSec .wf-chip i{display:inline-block;width:10px;height:10px;border-radius:3px}
+#wfSec .wf-chip b{font-variant-numeric:tabular-nums} #wfSec .wf-chip small{color:var(--muted)}
+#wfSec .wf-chip.warn b{color:var(--behind)}
+@media (max-width:900px){#wfSec .wf-flow,#wfSec .wf-flow.n3{grid-template-columns:1fr}#wfSec .wf-arr{flex-direction:row;padding:6px 4px;text-align:left}#wfSec .wf-arr::before{content:"↓"}}
 /* RTB trend charts (validated categorical slots: blue, orange, aqua, yellow, violet) */
 :is(#wfSec,#cstSec){--c-msp:#2a78d6;--c-reach:#eb6834;--c-work:#1baf7a;--c-fast:#eda100;--c-book:#6250d6}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) :is(#wfSec,#cstSec){--c-msp:#3987e5;--c-reach:#d95926;--c-work:#199e70;--c-fast:#c98500;--c-book:#9085e9}}
@@ -527,14 +557,14 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
 
   <nav class="ro-tabs" id="roTabs" role="tablist" aria-label="RevOps L10 views">
     <button type="button" role="tab" id="tab-cr" aria-controls="crSec" data-t="cr" aria-selected="true">Connect rates &amp; dialing</button>
-    <button type="button" role="tab" id="tab-rtb" aria-controls="wfSec" data-t="rtb" aria-selected="false" tabindex="-1">RTB report</button>
+    <button type="button" role="tab" id="tab-rtb" aria-controls="wfSec" data-t="rtb" aria-selected="false" tabindex="-1">JF RTB report</button>
     <button type="button" role="tab" id="tab-cst" aria-controls="cstSec" data-t="cst" aria-selected="false" tabindex="-1">CST RTB report</button>
     <button type="button" role="tab" id="tab-review" aria-controls="rtbReview" data-t="review" aria-selected="false" tabindex="-1">Review Panel <span class="ro-badge" id="roReviewBadge" hidden></span></button>
   </nav>
 
   <section id="wfSec" aria-labelledby="wfTitle" role="tabpanel" data-tab="rtb" hidden>
     <div class="sec-head">
-      <h2 id="wfTitle">RTB waterfall</h2>
+      <h2 id="wfTitle">JF RTB waterfall</h2>
       <div class="nav">
         <div class="seg" id="wfSite" role="group" aria-label="Website"><button type="button" data-s="all" aria-pressed="true">All (JF + cross-seeds)</button><button type="button" data-s="jf" aria-pressed="false">JF site</button><button type="button" data-s="cst" aria-pressed="false">CST cross-seeds</button></div>
         <div class="seg" id="wfView" role="group" aria-label="View"><button type="button" data-v="week" aria-pressed="true">Weekly</button><button type="button" data-v="month" aria-pressed="false">Monthly</button><button type="button" data-v="quarter" aria-pressed="false">Quarterly</button><button type="button" data-v="ytd" aria-pressed="false">Year to date</button><button type="button" data-v="custom" aria-pressed="false">Custom</button></div>
@@ -1804,7 +1834,7 @@ function boot(){
 try{ boot(); }catch(e){ console.error("RTB Review Panel", e); }
 })();
 </script>
-<script src="revops-rtb.js?v=20261203a"></script>
+<script src="revops-rtb.js?v=20261203c"></script>
 <script src="revops-cst.js?v=20261203b"></script>
 <script src="revops-trigger-review.js?v=20261201a"></script>
 <script>

@@ -56,7 +56,8 @@ function scRtb(view, p){
     if(!c.stage && h.stage) c.stage = h.stage;
     if(h.routed) c.routedAny = true;
   });
-  const all = [...by.values()], jf = all.filter(c=>c.seg!==2), cst = all.filter(c=>c.seg===2);
+  // 12-02 (Vianney): CST cross-seeds (MSPs seen on CST pages, routed by JF Step 2) count as JF hits; cst = the subset that only came in that way
+  const all = [...by.values()], jf = all, cst = all.filter(c=>c.seg===2);
   const msp = jf.filter(c=>c.cls==="msp");
   const later = (dom, k, from) => ((state.rtb.down.get(dom)||{})[k]||[]).filter(d=>d>=from);
   const tvl = msp.filter(c=>later(c.dom, "t", c.first).length), con = jf.filter(c=>later(c.dom, "c", c.first).length);
@@ -80,11 +81,12 @@ const SC_RTB_ROWS = [
   {id:"rvc", rtb:true, label:"· core site pages", tip:"Visitors who landed on the main site (home, services, case studies, blog). Not city pages or paid landers.", f:x=>x.core ? x.core.u : null, sub:x=>rtbVisSub(x.core)},
   {id:"rvt", rtb:true, label:"· city pages", tip:"Visitors who landed on a 'top managed IT services in <city>' page. Mostly end-buyers, not MSPs.", f:x=>x.city ? x.city.u : null, sub:x=>rtbVisSub(x.city)},
   {id:"rvp", rtb:true, label:"· paid landers & funnel pages", tip:"Visitors who landed on ad landers and funnel pages (/fbrtg-, /grtg-, *-50-leads, gppc, /7d, /call, /book-, /thank-you).", f:x=>x.paid ? x.paid.u : null, sub:x=>rtbVisSub(x.paid)},
-  {id:"rco", rtb:true, core:true, list:"jf", label:"Companies identified", tip:"Companies the RTB tool identified on the JF site (one per company per period). CST-site companies are in their own row below.", f:x=>x.jf.length, sub:x=>x.vis && x.vis.u ? (Math.round(1000*x.jf.length/x.vis.u)/10)+"% of visitors" : ""},
+  {id:"rco", rtb:true, core:true, list:"jf", label:"Companies identified", tip:"Companies our RTB engine received in the period (one per company per period): JF-site hits plus CST cross-seeds (MSPs seen on cloudsecuretech.com pages, which our engine routes the same way).", f:x=>x.jf.length, sub:x=>x.cst.length ? "incl. "+x.cst.length+" CST cross-seeds" : ""},
   {id:"rcs", rtb:true, list:"seg5", label:"· on core site pages", tip:"Identified companies whose visit included a core site page (main site = JF lead if they are an MSP).", f:x=>x.seg(5).length},
   {id:"rcp", rtb:true, list:"seg4", label:"· on paid landers", tip:"Identified companies that only hit paid landers / funnel pages.", f:x=>x.seg(4).length},
   {id:"rct", rtb:true, list:"seg3", label:"· on city pages only", tip:"Identified companies that only hit city pages. An MSP here can still be a JF lead.", f:x=>x.seg(3).length},
   {id:"rcu", rtb:true, list:"seg1", label:"· page not recorded", tip:"Hit with no page recorded (low-intent hits with no contact).", f:x=>x.seg(1).length},
+  {id:"rcst",rtb:true, list:"cst", label:"· CST site pages (cross-seed)", tip:"Companies identified on cloudsecuretech.com pages and sent to our engine as cross-seeds. Their traffic isn't in this GA property.", f:x=>x.cst.length},
   {id:"rmsp",rtb:true, core:true, list:"msp", label:"MSPs", tip:"Identified companies the MSP scrubber confirmed as MSPs.", f:x=>x.msp.length, sub:x=>rtbOfN(x.msp.length, x.jf.length, "identified")},
   {id:"rnon",rtb:true, list:"non", label:"Not MSPs", tip:"Identified companies the scrubber says are not MSPs (end-buyers, vendors, ISPs, bots).", f:x=>x.non.length},
   {id:"runk",rtb:true, list:"unk", label:"Unclear / clients / not classified", tip:"Scrubber unsure, existing clients, or not classified yet.", f:x=>x.unk.length},
@@ -104,7 +106,6 @@ const SC_RTB_ROWS = [
   {id:"rtv", rtb:true, core:true, list:"tvl", label:"MSPs distributed (TVL)", tip:"MSPs from the period that got TVL'd (contacts verified and handed to a BDR) on or after their hit, up to today.", f:x=>x.tvl.length, sub:x=>rtbOfN(x.tvl.length, x.msp.length, "MSPs")},
   {id:"rcn", rtb:true, list:"con", label:"Companies with contacts added", tip:"Identified companies that got at least one contact added to HubSpot on or after the hit.", f:x=>x.con.length},
   {id:"rbk", rtb:true, core:true, list:"bk", ratio:true, label:"MSP hit → call booked", tip:"Of MSPs hit in the period that were NOT a live deal, a client or DQ'd that day (net new, no deal, lost, stalled, missed-meeting, re-engage or Long Term deals count), how many booked a new call within 90 days after the hit (any route). Recent periods are still filling up.", f:x=>x.open.length ? x.bk.length/x.open.length : null, sub:x=>x.open.length ? x.bk.length+" of "+x.open.length+" MSPs" : ""},
-  {id:"rcst",rtb:true, list:"cst", label:"CST site companies (cross-seed)", tip:"Companies identified on cloudsecuretech.com pages. Their traffic isn't in this GA property.", f:x=>x.cst.length},
 ];
 // its own group at the bottom of the Scorecard
 SC_ROWS_ALL.push(...SC_RTB_ROWS);

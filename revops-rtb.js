@@ -10,6 +10,9 @@
            (n8n hGVLl6MHWvYTqBd6 copies the product MariaDB daily 7:30). flags: 1 product scored MSP, 2 person email,
            4 seen on an earlier day, 8 already in the product leads table (the bridge never forwards it),
            16 our engine received it (JF stream), 32 received as a CST cross-seed
+     resend [logged day, domain, original hit day, site, window from, window to, batch]  (12-03) hits re-sent to our engine
+           later (table rtb_resend: 148 Nov MSPs lost to the pre-Nov-24 bridge bugs, re-sent Dec 3). The report moves each
+           re-sent hit back to its original day, tags it "re-sent Dec 3" and starts its rep clock at the re-send.
      flags [domain, bits]  (11-24) the company's CURRENT HubSpot RTB flags (n8n XHIQ3neRVrWQ0Ttq daily 7:40, table rtb_company_flag):
            1 found, 2 flagged not MSP, 4 permanently excluded, 8 RTB active, 16 business line JF, 32 RTB TVL Due = To Do,
            64 intent standard/high. Used so "waiting for TVL" follows the JF RTB Fishing Queue (list 20129) rules. */
@@ -40,7 +43,7 @@ const BUCKETS = [
 const BK = Object.fromEntries(BUCKETS.map(b=>[b.k, b]));
 const NO_BOOK = new Set(["live_deal","client","dq_deal",""]);
 
-const S = { data:null, view:"week", site:"jf", idx:0, open:null, err:"", gaR:{}, custom:null };
+const S = { data:null, view:"week", site:"all", idx:0, open:null, err:"", gaR:{}, custom:null };
 const F = { MSP:1, EMAIL:2, SEEN:4, LEAD:8, JF:16, CS:32, NA:64, OTH:128 };   // NA / OTH: visitor in US+Canada / elsewhere (11-27)
 const HF = { FOUND:1, NONMSP:2, EXCL:4, ACTIVE:8, JFLINE:16, TODO:32, INTENT:64 };
 /* where a TVL-bucket MSP with no TVL since the hit stands today (current HubSpot flags) */
@@ -59,6 +62,8 @@ const d2s = d => d.getUTCFullYear()+"-"+String(d.getUTCMonth()+1).padStart(2,"0"
 const s2d = s => new Date(Date.UTC(+s.slice(0,4), +s.slice(5,7)-1, +s.slice(8,10)));
 const add = (s,n) => { const d = s2d(s); d.setUTCDate(d.getUTCDate()+n); return d2s(d); };
 const lbl = s => MON[+s.slice(5,7)-1]+" "+(+s.slice(8,10));
+// 12-03: "Dec 3" (or "Dec 3, Dec 9") for the re-send days of a list of companies
+const resentOn = (L, k) => [...new Set(L.map(c=>c[k||"resent"]).filter(Boolean))].sort().map(lbl).join(", ");
 const torNow = () => new Date().toLocaleDateString("en-CA", {timeZone:"America/Toronto"});
 const days = (a,b) => Math.round((s2d(b)-s2d(a))/864e5);
 // wall-clock parts in Toronto for an instant
@@ -126,13 +131,17 @@ function cohort(p){
     const c = by.get(x.dom);
     if(!c){ by.set(x.dom, {...x, first:x.d, segs:new Set([x.seg])}); return; }
     c.seg = Math.max(c.seg, x.seg); c.segs.add(x.seg); c.cst = c.cst && x.cst;
+    if(x.resent && !c.resent) c.resent = x.resent;
     if(x.cls==="msp" || (!c.cls && x.cls)) c.cls = x.cls;
     if(!c.stage && x.stage) c.stage = x.stage;
     if(!c.touch && x.touch){ c.touch = x.touch; c.ttype = x.ttype; c.tby = x.tby; }
   });
   // 11-27: a company with any JF hit in the period counts for JF, even if it also hit the CST engine that period
   // (before, the highest segment won, so a JF hit with no page + a CST hit was counted as CST only: 5 in October).
-  const all = [...by.values()], jf = all.filter(c=>[...c.segs].some(s=>s!==2));
+  // 12-02 (Vianney): CST cross-seeds (MSPs seen on CST pages, routed by JF Step 2) are JF hits. View "all" = every hit our
+  // engine received; "jf" = companies with any JF-site hit; "cst" = companies that only came in as cross-seeds.
+  const all = [...by.values()], jfSite = c=>[...c.segs].some(s=>s!==2);
+  const jf = S.site==="all" ? all : S.site==="cst" ? all.filter(c=>!jfSite(c)) : all.filter(jfSite);
   // 11-24: MSPs that HubSpot has since flagged not-MSP or permanently excluded are not MSPs (the fishing queue skips them too)
   const later = jf.filter(c=>c.cls==="msp" && D.flags.has(c.dom) && (D.flags.get(c.dom) & (HF.NONMSP|HF.EXCL)));
   later.forEach(c=>{ c.cls = "later"; });
@@ -165,7 +174,7 @@ function cohort(p){
   });
   const act = msp.filter(c=>c.how!=="out"), bookable = msp.filter(c=>!NO_BOOK.has(c.stage||"") && !c.selfBook);
   const stuck = k => act.filter(c=>c.tvlState===k);
-  return { p, today, vis:visitors(p), all, jf, msp, later, non:jf.filter(c=>c.cls==="non"), act,
+  return { p, today, vis:visitors(p), all, jf, msp, later, resent:jf.filter(c=>c.resent), non:jf.filter(c=>c.cls==="non"), act,
     other:msp.filter(c=>c.otherLine && !c.selfBook), self:msp.filter(c=>c.selfBook), notq:stuck("notq"), noco:stuck("noco"), prior:stuck("prior"),
     handed:act.filter(c=>c.handed), waiting:act.filter(c=>c.waitTvl),
     worked:act.filter(c=>c.touchMs), fast:act.filter(c=>c.fast), due:act.filter(c=>c.dueYet),
@@ -175,10 +184,11 @@ function cohort(p){
 function srcCohort(p){
   const by = new Map();
   S.data.src.forEach(r=>{
-    if(r.site!==S.site || r.d < p.start || r.d > p.end) return;
+    // 12-02: "all" = everything identified on the JF site + the MSPs identified on the CST site (CST-site non-MSPs are CST's prospects)
+    if((S.site==="all" ? !(r.site==="jf" || (r.f & F.MSP)) : r.site!==S.site) || r.d < p.start || r.d > p.end) return;
     let c = by.get(r.dom);
     if(!c){ c = {dom:r.dom, first:r.d, srcs:new Set(), f0:r.f, f:0, days:0}; by.set(r.dom, c); }
-    c.days++; c.f |= r.f; r.srcs.forEach(s=>c.srcs.add(s));
+    c.days++; c.f |= r.f; (c.sites = c.sites || new Set()).add(r.site); r.srcs.forEach(s=>c.srcs.add(s));
     if(r.d < c.first){ c.first = r.d; c.f0 = r.f; }
   });
   const all = [...by.values()];
@@ -188,6 +198,9 @@ function srcCohort(p){
     c.lead = !!(c.f0 & F.LEAD);                     // already a lead in the product DB: the bridge never forwards it
     c.email = !!(c.f & F.EMAIL);
     c.reached = !!(c.f & (F.JF|F.CS));
+    // 12-03: missed at the time, re-sent to our engine later for a hit in this period (not counted as reached on time)
+    const rs = S.data.resend.get(c.dom);
+    c.late = !c.reached && rs && rs.landed && rs.orig >= p.start && rs.orig <= p.end ? rs.on : null;
     c.branch = c.lead ? "lead" : c.email ? "email" : "noemail";
     c.ctry = (c.f & F.NA) ? "na" : (c.f & F.OTH) ? "other" : "";   // visitor country from the product hits (11-27)
     // 11-27 resolution: how well we know this company. person = the product named the visitor (person email);
@@ -204,12 +217,12 @@ function srcCohort(p){
     person:msp.filter(c=>c.res==="person"), found:msp.filter(c=>c.res==="found"), none:msp.filter(c=>c.res==="none"), tvl:msp.filter(c=>c.tvlDone),
     personAll:all.filter(c=>c.res==="person"),
     lead:msp.filter(c=>c.branch==="lead"), noemail:msp.filter(c=>c.branch==="noemail"), email:msp.filter(c=>c.branch==="email"),
-    reached:msp.filter(c=>c.reached) };
+    reached:msp.filter(c=>c.reached), late:msp.filter(c=>c.late) };
 }
 /* ---------- trend (JF site): one point per period, oldest -> newest ---------- */
 const FIX_DAY = "2026-11-24";   // bridge + Step 1 fixes went live (repeat visitors, company-only hits, bridge posts)
 function trend(){
-  const keep = S.site; S.site = "jf";
+  const keep = S.site; S.site = "all";
   const P = periods().slice(0, S.view==="week" ? 12 : 12).reverse();
   const rows = P.map(p=>{ const y = srcCohort(p), x = cohort(p);
     const r = (a,b) => b ? Math.round(100*a/b) : null;
@@ -275,7 +288,7 @@ function trendHtml(){
   const tbl = '<details class="wf-data"><summary>Show the numbers</summary><div class="table-wrap"><table class="wf-tbl small"><thead><tr><th>'+(unit==="week"?"Week of":unit==="quarter"?"Quarter":"Month")+'</th><th>MSPs</th><th>Reached</th><th>Reached %</th><th>Worked %</th><th>≤1 business day %</th><th>Booked %</th></tr></thead><tbody>'+
     rows.slice().reverse().map(r=>'<tr><td>'+h(r.label)+(r.so?" (so far)":"")+(r.fix?" · fixes live":"")+'</td><td>'+r.msp+'</td><td>'+r.reached+'</td><td>'+(r.reachPct??"–")+(r.reachPct!=null?"%":"")+'</td><td>'+(r.workPct??"–")+(r.workPct!=null?"%":"")+'</td><td>'+(r.fastPct??"–")+(r.fastPct!=null?"%":"")+'</td><td>'+(r.bookPct??"–")+(r.bookPct!=null?"%":"")+'</td></tr>').join("")+'</tbody></table></div></details>';
   return '<div class="wf-trends">'+
-    '<div class="wf-chart" data-chart="cnt"><h4>MSPs identified vs reached our engine</h4><p>Companies per '+unit+', JF site</p>'+legend(TREND_COUNT)+chartSvg("cnt", rows, TREND_COUNT, false)+'<div class="wf-tip" role="status"></div></div>'+
+    '<div class="wf-chart" data-chart="cnt"><h4>MSPs identified vs reached our engine</h4><p>Companies per '+unit+', JF site + CST cross-seeds</p>'+legend(TREND_COUNT)+chartSvg("cnt", rows, TREND_COUNT, false)+'<div class="wf-tip" role="status"></div></div>'+
     '<div class="wf-chart" data-chart="rate"><h4>Where the rate drops</h4><p>% of the step before, per '+unit+'</p>'+legend(TREND_RATE)+chartSvg("rate", rows, TREND_RATE, true)+'<div class="wf-tip" role="status"></div></div>'+
     '</div>'+tbl;
 }
@@ -329,10 +342,10 @@ function render(){
   const P = periods(); S.idx = Math.min(Math.max(S.idx,0), P.length-1);
   const p = P[S.idx]; $("wfPeriod").textContent = p.label;
   $("wfPrev").disabled = S.idx >= P.length-1; $("wfNext").disabled = S.idx <= 0;
-  const x = cohort(p), y = srcCohort(p), jf = S.site==="jf";
+  const x = cohort(p), y = srcCohort(p), jf = S.site!=="cst", cstOnly = S.site==="cst";   // jf = the GA / JF-site framing applies
   const fastBase = x.due.length;
   const med = median(x.worked.map(c=>c.biz));
-  const eng = jf ? x.jf : x.all.filter(c=>c.segs.has(2));            // what our engine received for this site
+  const eng = x.jf;                                                  // what our engine received for this view
   const engMsp = eng.filter(c=>c.cls==="msp");
   const prodMsp = new Set(y.msp.map(c=>c.dom)), fromMsp = eng.filter(c=>prodMsp.has(c.dom)).length;
   // 11-27: the engine count is a different group from "reached" above, so spell out how they connect:
@@ -342,23 +355,23 @@ function render(){
   const engNon = engOther.filter(c=>prodAll.has(c.dom)), engDir = engNon.filter(c=>c.segs.has(3)).length, engUnseen = engOther.length - engNon.length;
   const engDoms = new Set(eng.map(c=>c.dom)), inEng = y.reached.filter(c=>engDoms.has(c.dom)).length;
   const viaOther = y.reached.length - inEng;   // reached us, but through the other site's engine (cross-seeds)
-  const mspOffDay = fromMsp - inEng;           // product MSPs we received on a different day from their product hit
-  const recvSub = [inEng+" of the "+y.reached.length+" MSPs above"+(viaOther > 0 ? " ("+viaOther+" reached us through the "+(jf ? "CST" : "JF")+" engine instead)" : ""),
+  const engLate = eng.filter(c=>c.resent).length;   // 12-03: missed at the time, re-sent later (counted back on the hit day)
+  const mspOffDay = fromMsp - inEng - eng.filter(c=>c.resent && prodMsp.has(c.dom)).length;   // product MSPs received on a different day
+  const recvSub = [inEng+" of the "+y.reached.length+" MSPs above"+(viaOther > 0 ? " ("+viaOther+" reached us through "+(cstOnly ? "a JF-site hit" : "a CST-site hit")+" instead)" : ""),
+    engLate ? "+ "+engLate+" re-sent later ("+resentOn(eng)+"): missed at the time, counted back on their hit day" : "",
     mspOffDay > 0 ? "+ "+mspOffDay+" product MSP"+(mspOffDay===1 ? "" : "s")+" that reached us on a different day from the product's hit" : "",
     engNon.length ? "+ "+engNon.length+" the product scored not MSP"+(jf && engDir ? " ("+(engDir===engNon.length ? "all" : engDir)+" from the JF directory pages, which post to our engine directly)" : "") : "",
     engUnseen ? "+ "+engUnseen+" the product did not identify this period" : ""].filter(Boolean).join(" ");
-  const back = L => L.filter(c=>c.reached).length;
+  const back = L => L.filter(c=>c.reached || c.late).length;
   const reachTone = y.msp.length ? (y.reached.length/y.msp.length >= .9 ? "ahead" : "behind") : "";
   const tiles = [
     {n:y.all.length, l:"Companies identified", s:y.msp.length+" scored MSP by the product team"},
-    {n:pct(y.reached.length, y.msp.length), l:jf ? "MSPs that reached our engine" : "MSPs that reached us as cross-seeds", s:y.reached.length+" of "+y.msp.length+" identified MSPs", tone:reachTone},
-  ].concat(jf ? [
+    {n:pct(y.reached.length, y.msp.length), l:cstOnly ? "MSPs that reached us as cross-seeds" : "MSPs that reached our engine", s:y.reached.length+" of "+y.msp.length+" identified MSPs"+(y.late.length ? " · +"+y.late.length+" re-sent later ("+resentOn(y.late, "late")+")" : ""), tone:reachTone},
+  ].concat([
     {n:pct(x.worked.length, x.act.length), l:"Worked by a rep", s:x.worked.length+" of "+x.act.length+" routable MSPs", tone:x.act.length ? (x.worked.length/x.act.length >= .8 ? "ahead" : "behind") : ""},
     {n:pct(x.fast.length, fastBase), l:"Worked within 1 business day", s:fastBase ? x.fast.length+" of "+fastBase+" past their first business day" : "none due yet", tone:fastBase ? (x.fast.length/fastBase >= .8 ? "ahead" : "behind") : ""},
     {n:med==null ? "–" : fmtBiz(med), l:"Median time to first touch", s:"business time, 9 to 6 ET, weekdays"},
     {n:pct(x.booked.length, x.bookable.length), l:"Hit → call booked", s:x.booked.length+" of "+x.bookable.length+" (live deals, clients, DQ left out)"},
-  ] : [
-    {n:eng.length, l:"Cross-seeds received", s:engMsp.length+" confirmed MSP by our check"},
   ]);
   const vis = x.vis;
   const bySrc = {}; y.all.forEach(c=>c.srcs.forEach(s=>bySrc[s]=(bySrc[s]||0)+1));
@@ -371,7 +384,7 @@ function render(){
   const gaWait = !!((vis && vis.loading) || (visNa0 && visNa0.loading) || (visH0 && visH0.loading));
   const ok = v => v && !v.loading ? v : null, visOk = ok(vis), visNa = ok(visNa0), visH = ok(visH0);
   const VW = n => visOk && visOk.u ? Math.max(2, Math.round(100*n/visOk.u)) : 2;
-  const lost = y.msp.length - y.reached.length;
+  const lost = y.msp.length - y.reached.length - y.late.length;
   const lostWhy = [back(y.lead) < y.lead.length ? (y.lead.length-back(y.lead))+" already a lead in the product DB" : "",
     back(y.noemail) < y.noemail.length ? (y.noemail.length-back(y.noemail))+" with no contact email (sent to Clay only)" : "",
     back(y.email) < y.email.length ? (y.email.length-back(y.email))+" with an email but dropped by Step 1" : ""].filter(Boolean).join(", ");
@@ -381,7 +394,7 @@ function render(){
     return k.length ? " · By source: "+k.map(s=>s.replace(/^SRC-/,"")+" "+m[s]).join(" · ") : ""; };
   const engBy = new Map(x.jf.map(c=>[c.dom, c])), noC = {lost:[], known:[], not:[], wait:[]};
   y.none.forEach(c=>{ const e = engBy.get(c.dom);
-    if(!c.reached) noC.lost.push(c);
+    if(!c.reached && !c.late) noC.lost.push(c);
     else if(e && (e.cls==="later" || e.cls==="non" || e.cls==="unclear")) noC.not.push(c);
     else if(e && (e.cls==="client" || e.how==="dm" || e.how==="out" || e.tvlState==="prior")) noC.known.push(c);
     else noC.wait.push(c); });
@@ -394,7 +407,7 @@ function render(){
       sub:(visNa ? (visNa.u-visH.u).toLocaleString("en-US")+" likely bots left out: " : "Left out: ")+"all visits from Meta's data-centre towns (ad review systems), direct and paid-social desktop visits from Google, Amazon and Microsoft server towns (phones, search and referral visits there are kept), Linux desktops that didn't come from search or a referral, and unknown browsers. These are the visitors we can sell to."} : null,
     jf ? {div:"Companies the product team identified · a separate count from visitors (one company can be many visitors)"} : null,
     {k:"id", l:"Companies identified", n:y.all.length, list:y.all, src:true, max:P1,
-      sub:[y.na.length ? y.na.length.toLocaleString("en-US")+" visited from the US or Canada" : "", y.noCtry.length ? y.noCtry.length.toLocaleString("en-US")+" with no country recorded" : "",
+      sub:(S.site==="all" ? "JF site "+y.all.filter(c=>c.sites.has("jf")).length.toLocaleString("en-US")+" + "+y.all.filter(c=>!c.sites.has("jf")).length+" MSPs identified only on the CST site (CST-site non-MSPs are CST's prospects, left out) · " : "")+[y.na.length ? y.na.length.toLocaleString("en-US")+" visited from the US or Canada" : "", y.noCtry.length ? y.noCtry.length.toLocaleString("en-US")+" with no country recorded" : "",
            y.abroad.length ? y.abroad.length.toLocaleString("en-US")+" from elsewhere" : ""].filter(Boolean).join(", ")+(srcLine ? " · By source: "+srcLine : "")},
     {k:"seen", l:"Visited on an earlier day", n:y.seen.length, of:y.all.length, list:y.seen, src:true, max:P1, cls:"sub info", sub:"Their first visit this "+UNIT()+" wasn't their first ever: an earlier day, any time in the product's history"},
     {k:"back", l:"Came back on another day this "+UNIT(), n:y.back.length, of:y.all.length, list:y.back, src:true, max:P1, cls:"sub info",
@@ -402,30 +415,32 @@ function render(){
     {k:"pmsp", l:"Scored MSP by the product", n:y.msp.length, of:y.all.length, list:y.msp, src:true, max:P1,
       sub:y.non.length.toLocaleString("en-US")+" scored not MSP: the bridge doesn't send those"+(jf ? " (JF directory-page visitors still reach our engine, see below)" : "")+
         " · across all "+y.all.length.toLocaleString("en-US")+" companies, the visitor was named for "+y.personAll.length.toLocaleString("en-US")},
-    jf ? {div:"How well we know each of the "+y.msp.length+" MSPs"} : null,
-    jf && {k:"person", l:"Person identified", n:y.person.length, of:y.msp.length, list:y.person, src:true, max:P1, cls:"sub",
+    {div:"How well we know each of the "+y.msp.length+" MSPs"},
+    {k:"person", l:"Person identified", n:y.person.length, of:y.msp.length, list:y.person, src:true, max:P1, cls:"sub",
       sub:"The product named the visitor (person email)"+srcOf(y.person)},
-    jf && {k:"found", l:"Company only, contact found afterwards", n:y.found.length, of:y.msp.length, list:y.found, src:true, max:P1, cls:"sub",
+    {k:"found", l:"Company only, contact found afterwards", n:y.found.length, of:y.msp.length, list:y.found, src:true, max:P1, cls:"sub",
       sub:"No person from the product; we found a contact through Clay enrichment or TVL"+srcOf(y.found)},
-    jf && {k:"known", l:"Company only, contacts already in HubSpot", n:noC.known.length, of:y.msp.length, list:noC.known, src:true, max:P1, cls:"sub",
+    {k:"known", l:"Company only, contacts already in HubSpot", n:noC.known.length, of:y.msp.length, list:noC.known, src:true, max:P1, cls:"sub",
       sub:"Live or missed deal, client, closed deal or verified before this visit: the rep already has people to call"+srcOf(noC.known)},
-    jf && {k:"lost", l:"Company only, never reached our engine", n:noC.lost.length, of:y.msp.length, list:noC.lost, src:true, max:P1, cls:"sub leak",
+    {k:"lost", l:"Company only, never reached our engine", n:noC.lost.length, of:y.msp.length, list:noC.lost, src:true, max:P1, cls:"sub leak",
       sub:noC.lost.length ? [noC.lost.filter(c=>c.lead).length+" already a lead in the product DB", noC.lost.filter(c=>!c.lead).length+" with no contact email (sent to Clay only)"].join(", ")+
         ". Nobody looked for contacts: the bridge dropped them until the Nov 24 fix"+srcOf(noC.lost) : "None: every company-only MSP reached our engine", warn:noC.lost.length},
-    jf && {k:"nottarget", l:"Company only, not a target after all", n:noC.not.length, of:y.msp.length, list:noC.not, src:true, max:P1, cls:"sub info",
+    {k:"nottarget", l:"Company only, not a target after all", n:noC.not.length, of:y.msp.length, list:noC.not, src:true, max:P1, cls:"sub info",
       sub:"Flagged not-MSP in HubSpot after the hit, or our own check said not MSP or unclear"+srcOf(noC.not)},
-    jf && {k:"none", l:"Company only, still no contact", n:noC.wait.length, of:y.msp.length, list:noC.wait, src:true, max:P1, cls:"sub leak",
+    {k:"none", l:"Company only, still no contact", n:noC.wait.length, of:y.msp.length, list:noC.wait, src:true, max:P1, cls:"sub leak",
       sub:"Reached us but nobody to call yet: waiting in the fishing queue, or not queued"+srcOf(noC.wait), warn:noC.wait.length},
-    jf && {k:"tvl", l:"Contacts verified (TVL) and handed to a rep", n:y.tvl.length, of:y.msp.length, list:y.tvl, src:true, max:P1,
+    {k:"tvl", l:"Contacts verified (TVL) and handed to a rep", n:y.tvl.length, of:y.msp.length, list:y.tvl, src:true, max:P1,
       sub:"Triple-verified contacts, rep told by the BDR digest · MSPs with a live deal or a booked call go to their rep without TVL (see Handed to a rep below)"},
-    {k:"reached", l:jf ? "Reached our engine" : "Reached us as cross-seeds", n:y.reached.length, of:y.msp.length, list:y.reached, src:true, max:P1,
-      sub:lost ? lost+" MSPs lost before the engine"+(lostWhy ? ": "+lostWhy : "")+" (fixed Nov 24)" : "Every MSP reached us", warn:lost},
+    {k:"reached", l:cstOnly ? "Reached us as cross-seeds" : "Reached our engine", n:y.reached.length, of:y.msp.length, list:y.reached, src:true, max:P1,
+      sub:lost ? lost+" MSPs lost before the engine"+(lostWhy ? ": "+lostWhy : "")+" (fixed Nov 24)" : (y.late.length ? "Every other MSP was re-sent later (below)" : "Every MSP reached us"), warn:lost},
+    y.late.length ? {k:"late", l:"Re-sent later ("+resentOn(y.late, "late")+")", n:y.late.length, of:y.msp.length, list:y.late, src:true, max:P1, cls:"sub info",
+      sub:"Missed at the time (pre-Nov 24 bridge bugs), then re-sent to our engine from the product's hit. Not counted in \"reached\" above. Inside our engine they count on their original hit day, and their rep clock starts at the re-send."} : null,
     {div:"Inside our engine"},
-    {k:"recv", l:jf ? "Companies received by the engine" : "Cross-seeds received", n:eng.length, list:eng, max:P2,
+    {k:"recv", l:(cstOnly ? "Cross-seeds received" : "Companies received by the engine")+(engLate ? " · incl. "+engLate+" re-sent" : ""), n:eng.length, list:eng, max:P2,
       sub:recvSub},
     {k:"msp", l:"Confirmed MSP by our check", n:engMsp.length, of:eng.length, list:engMsp, max:P2,
-      sub:jf ? x.non.length+" not MSPs, "+x.later.length+" flagged not MSP in HubSpot after the hit, "+(x.jf.length-x.msp.length-x.non.length-x.later.length)+" unclear or clients" : "CST cross-seeds are routed by the CST engine"},
-  ].concat(jf ? [
+      sub:x.non.length+" not MSPs, "+x.later.length+" flagged not MSP in HubSpot after the hit, "+(x.jf.length-x.msp.length-x.non.length-x.later.length)+" unclear or clients"},
+  ].concat([
     {k:"act", l:"Routable to a rep", n:x.act.length, of:x.msp.length, list:x.act, max:P2,
       sub:(x.msp.length-x.act.length-x.other.length-x.self.length)+" clients, DQ'd or not checked"+(x.other.length ? " · "+x.other.length+" CST companies" : "")+
         (x.self.length ? " · "+x.self.length+" booked a call themselves on the visit" : "")},
@@ -438,7 +453,7 @@ function render(){
     {k:"worked", l:"Worked (call, email or meeting after the hit)", n:x.worked.length, of:x.act.length, list:x.worked, max:P2, sub:(x.act.length-x.worked.length)+" with no touch yet"},
     {k:"fast", l:"Worked within 1 business day", n:x.fast.length, of:fastBase, list:x.fast, max:P2, sub:"of the "+fastBase+" whose first business day has passed"},
     {k:"booked", l:"Booked a call after the hit (within 90 days)", n:x.booked.length, of:x.bookable.length, list:x.bookable, max:P2, sub:"of "+x.bookable.length+" not already a live deal, client, DQ or booked on the visit"},
-  ] : []).filter(Boolean);
+  ]).filter(Boolean);
   const stepRow = s => {
     if(s.div) return '<li class="wf-div" aria-hidden="false">'+h(s.div)+'</li>';
     const w = s.w!=null ? s.w : Math.max(2, Math.round(100*(s.n||0)/Math.max(1, s.max||1)));
@@ -476,27 +491,29 @@ function render(){
       ["call","email","meeting"].map(t=>{ const n = L.filter(c=>c.ttype===t).length; return n ? n+" "+t+(n>1?"s":"") : ""; }).filter(Boolean).join(", ")+'</td></tr>'; }).join("");
   body.innerHTML =
     '<div class="wf-tiles">'+tiles.map(t=>'<div class="wf-tile"><div class="wf-tn '+(t.tone||"")+'">'+h(t.n)+'</div><div class="wf-tl">'+h(t.l)+'</div><div class="wf-ts">'+h(t.s)+'</div></div>').join("")+'</div>'+
-    (jf ? (p.end < FIX_DAY ? '<div class="wf-mark before"><b>Before the Nov 24 fixes.</b> Repeat visitors, company-only hits and direct bridge posts were not reaching our engine in this period.</div>'
+    (true ? (p.end < FIX_DAY ? '<div class="wf-mark before"><b>Before the Nov 24 fixes.</b> Repeat visitors, company-only hits and direct bridge posts were not reaching our engine in this period.</div>'
       : '<div class="wf-mark"><b>'+(p.start <= FIX_DAY ? "Fixes went live Nov 24, in this period." : "After the Nov 24 fixes.")+'</b> Repeat visitors, company-only MSP hits and bridge posts now reach our engine; emails count as touches.</div>') : '')+
     '<div class="wf-card"><ol class="wf-steps">'+steps.map(s=>stepRow(s)).join("")+'</ol></div>'+
     (jf && (S.view==="week" || S.view==="month" || S.view==="quarter") ? '<h3 class="wf-h3">Trend: is the drop-off shrinking?</h3>'+trendHtml() : '')+
     '<h3 class="wf-h3">By source: where each feed drops off before our engine</h3>'+
     '<div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Source</th><th>Companies identified</th><th>Visited before</th><th>Scored MSP</th><th>MSP: already a lead</th><th>MSP: no contact email</th><th>MSP: with email</th><th>MSPs that reached us</th></tr></thead><tbody>'+
       (srcRows || '<tr><td colspan="8">No identified companies in this period.</td></tr>')+'</tbody></table></div>'+
-    (jf ? '<h3 class="wf-h3">Where the MSPs stood, and what happened next</h3>'+
+    (true ? '<h3 class="wf-h3">Where the MSPs stood, and what happened next</h3>'+
     '<div class="table-wrap"><table class="wf-tbl"><thead><tr><th>HubSpot on the hit day</th><th>MSPs</th><th>Handed to a rep</th><th>Worked</th><th>Within 1 business day</th><th>Median to first touch</th><th>Booked</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
     (whoRows ? '<h3 class="wf-h3">Who made the first touch</h3><div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Rep</th><th>First touches</th><th>Within 1 business day</th><th>Median time</th><th>How</th></tr></thead><tbody>'+whoRows+'</tbody></table></div>' : "") : "")+
-    '<p class="wf-foot">'+(jf ? 'Trend: one point per '+UNIT()+' (* = still in progress). Each rate is % of the step before it, so the latest points read low until they mature: worked needs a business day, booked up to 90 days. ' : '')+'Before our engine: every company the product team identified on the '+(jf?"JF":"CST")+' site in the period (their hits database, copied daily at 7:30). '+
+    '<p class="wf-foot">'+(jf ? 'Trend: one point per '+UNIT()+' (* = still in progress). Each rate is % of the step before it, so the latest points read low until they mature: worked needs a business day, booked up to 90 days. ' : '')+'Before our engine: every company the product team identified on '+(S.site==="all" ? "the JF site, plus the MSPs identified on the CST site," : S.site==="jf" ? "the JF site" : "the CST site")+' in the period (their hits database, copied daily at 7:30). '+
     'A company counts once per period; a company seen by two feeds counts under each source in the source table. '+
     '"Already a lead" = the company was in the product leads table before its first hit in the period: the bridge workflow (n8n tchdb48F6TpJ4081) did not forward it until Nov 24, so repeat visitors were lost. '+
     '"No contact email" = until Nov 24 the bridge sent it to Clay only, and it reached us only if Clay sent it back. '+
     'Since Nov 24 both go straight to our engine, and Step 1 reads the bridge posts it used to drop. '+
-    'Reached = our engine logged the company from the day before to 3 days after the hit, on '+(jf?"any RTB stream":"any stream (cross-seed or JF)")+'. '+
-    (jf ? 'Inside our engine: '+'Cohort: companies hit in the period, followed to today, one line per company (its first hit in the period decides the stage). ' : '')+
+    'Reached = our engine logged the company from the day before to 3 days after the hit, on any RTB stream (JF or CST cross-seed). '+
+    (true ? 'Inside our engine: '+'Cohort: companies hit in the period, followed to today, one line per company (its first hit in the period decides the stage). ' : '')+
     'Worked = the first call (any attempt), outgoing email or meeting logged on the company in HubSpot after the hit, by anyone. Times are business time: 9am to 6pm Toronto, Monday to Friday (1 day = 9 hours). '+
     'Owned deals (missed, stalled, re-engage, live) are DMed to the rep at the hit; everything else is handed over only after TVL. '+
     'Booked = a new call booked after the hit reached us. A company that booked in the 3 days before, or within 2 hours after with no rep touch first, booked on the visit itself: it counts as inbound, not as an RTB lead or an RTB booking. '+
-    (jf ? 'HubSpot flags are read as they are today (daily 7:40): MSPs later flagged not-MSP or permanently excluded leave the MSP count, CST companies are not routable here, and "in the fishing queue" uses the JF RTB Fishing Queue rules (To Do, RTB active, standard or high intent). The queue can also hold MSPs that came in as CST cross-seeds, which this JF view does not count. ' : '')+
+    'HubSpot flags are read as they are today (daily 7:40): MSPs later flagged not-MSP or permanently excluded leave the MSP count, companies HubSpot puts on the CST business line are not routable here, and "in the fishing queue" uses the JF RTB Fishing Queue rules (To Do, RTB active, standard or high intent). '+
+    'CST cross-seeds = MSPs seen on cloudsecuretech.com pages; our engine (Step 1 + Step 2) routes them exactly like JF-site hits, so "All" counts both. '+
+    '"Re-sent" = an MSP hit missed at the time and re-sent to our engine later (Dec 3: 148 November MSPs lost to the pre-Nov 24 bridge bugs). It counts on its original hit day, is not counted as reached on time, and its worked and booked clocks start at the re-send. '+
     'Data from Aug 17, refreshed daily at 7:45am.</p>';
 }
 function listSrcHtml(list){
@@ -506,7 +523,7 @@ function listSrcHtml(list){
   return '<div class="wf-list"><table class="wf-tbl small"><thead><tr><th>Company</th><th>First hit</th><th>Sources</th><th>MSP</th><th>Visited before</th><th>Already a lead</th><th>Contact email</th><th>Reached us</th></tr></thead><tbody>'+
     L.slice(0, CAP).map(c=>'<tr><td><b>'+h(c.dom)+'</b></td><td>'+lbl(c.first)+(c.days>1?' <small>+'+(c.days-1)+' days</small>':'')+'</td><td>'+h([...c.srcs].map(s=>s.replace(/^SRC-/,"")).join(", ")||"–")+'</td>'+
       '<td>'+(c.msp?"Yes":"–")+'</td><td>'+yes(c.seen)+'</td><td>'+yes(c.lead && c.msp, true)+'</td><td>'+yes(c.email)+'</td>'+
-      '<td>'+(c.reached?"Yes":(c.msp?'<span class="warn">No</span>':"–"))+'</td></tr>').join("")+
+      '<td>'+(c.reached?"Yes":c.late?'<span class="tag-resent">Re-sent '+lbl(c.late)+'</span>':(c.msp?'<span class="warn">No</span>':"–"))+'</td></tr>').join("")+
     '</tbody></table>'+(L.length > CAP ? '<p class="wf-none">Showing the latest '+CAP+' of '+L.length.toLocaleString("en-US")+'.</p>' : '')+'</div>';
 }
 function listHtml(list, k){
@@ -517,7 +534,7 @@ function listHtml(list, k){
       const handed = c.cls!=="msp" ? "–" : c.selfBook ? "booked a call themselves on the visit" : c.otherLine ? "CST company" : c.how==="dm" ? "DM at the hit" : c.how==="tvl" ? (c.tvl ? "TVL "+lbl(c.tvl)
         : (c.tvlState==="queue" || c.tvlState==="noco" || c.tvlState==="unk" ? '<span class="warn">'+h(TVL_STATE[c.tvlState])+'</span>' : h(TVL_STATE[c.tvlState]||""))) : "not routed";
       const t = c.touchMs ? h(c.ttype)+" by "+h(c.tby||"?")+" · "+fmtBiz(c.biz) : (c.cls==="msp" && c.how!=="out" ? '<span class="warn">none yet'+(c.bizOpen!=null?" ("+fmtBiz(c.bizOpen)+" open)":"")+'</span>' : "–");
-      return '<tr><td><b>'+h(c.dom)+'</b></td><td>'+lbl(c.first)+'</td><td>'+(c.cls==="msp"?h(b.label):c.cls==="later"?"flagged not MSP later":h(c.cls||"not classified"))+'</td><td>'+handed+'</td><td>'+t+'</td>'+
+      return '<tr><td><b>'+h(c.dom)+'</b></td><td>'+lbl(c.first)+(c.resent?' <span class="tag-resent" title="Missed at the time, re-sent to our engine on '+lbl(c.resent)+'. The rep clock starts at the re-send.">re-sent '+lbl(c.resent)+'</span>':'')+'</td><td>'+(c.cls==="msp"?h(b.label):c.cls==="later"?"flagged not MSP later":h(c.cls||"not classified"))+'</td><td>'+handed+'</td><td>'+t+'</td>'+
         (k==="booked"?'<td>'+(c.booked?"Yes":"–")+'</td>':"")+'</tr>'; }).join("")+'</tbody></table></div>';
 }
 
@@ -536,7 +553,13 @@ async function load(){
     const books = new Map(); (j.books||[]).forEach(([d, dom, at])=>{ (books.get(dom) || books.set(dom, []).get(dom)).push({d, t:Date.parse(at || (d+"T12:00:00-05:00"))}); });
     const src = (j.src||[]).map(([d, site, dom, s, f])=>({d, site, dom, srcs:String(s||"").split(",").filter(Boolean), f:+f||0}));
     const flags = new Map((j.flags||[]).map(([dom, b])=>[dom, +b||0]));
-    S.data = {ga, hits, down, books, src, flags};
+    // 12-03: re-sent hits go back to their original hit day, tagged with the re-send day (only the hit inside the re-send
+    // window; a real visit the same day stays where it is)
+    const resend = new Map((j.resend||[]).map(([on, dom, orig, site, from, to])=>[dom, {on, orig, site, from:Date.parse(from), to:Date.parse(to)}]));
+    hits.forEach(x=>{ const r = resend.get(x.dom.replace(/^www\./, "")), t = Date.parse(x.at);
+      if(r && x.d===r.on && t >= r.from && t <= r.to){ x.d = r.orig; x.resent = r.on; r.landed = true; } });
+    hits.sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);
+    S.data = {ga, hits, down, books, src, flags, resend};
     S.refreshedAt = j.refreshed_at || null;
   }catch(e){ S.err = e.message; }
   render(); fresh();

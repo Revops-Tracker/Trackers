@@ -355,6 +355,7 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
 #wfSec .wf-mark{display:flex;gap:8px;align-items:baseline;margin:0 0 10px;padding:9px 14px;border:1px solid var(--line);border-left:4px solid var(--ahead);border-radius:10px;background:var(--panel);font-size:13px;color:var(--muted)}
 #wfSec .wf-mark b{color:var(--ink);font-weight:600}
 #wfSec .wf-mark.before{border-left-color:var(--behind)}
+#wfSec .tag-resent{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:var(--gold);background:color-mix(in srgb,var(--gold) 16%,transparent);border:1px solid color-mix(in srgb,var(--gold) 45%,transparent)}
 #wfSec .wf-trends{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px}
 #wfSec .wf-chart{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px 10px;position:relative}
 #wfSec .wf-chart h4{margin:0 0 2px;font-size:14px;font-weight:600}
@@ -534,7 +535,7 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
     <div class="sec-head">
       <h2 id="wfTitle">RTB waterfall</h2>
       <div class="nav">
-        <div class="seg" id="wfSite" role="group" aria-label="Website"><button type="button" data-s="jf" aria-pressed="true">JF site</button><button type="button" data-s="cst" aria-pressed="false">CST site (cross-seeds)</button></div>
+        <div class="seg" id="wfSite" role="group" aria-label="Website"><button type="button" data-s="all" aria-pressed="true">All (JF + cross-seeds)</button><button type="button" data-s="jf" aria-pressed="false">JF site</button><button type="button" data-s="cst" aria-pressed="false">CST cross-seeds</button></div>
         <div class="seg" id="wfView" role="group" aria-label="View"><button type="button" data-v="week" aria-pressed="true">Weekly</button><button type="button" data-v="month" aria-pressed="false">Monthly</button><button type="button" data-v="quarter" aria-pressed="false">Quarterly</button><button type="button" data-v="ytd" aria-pressed="false">Year to date</button><button type="button" data-v="custom" aria-pressed="false">Custom</button></div>
         <button type="button" id="wfPrev" aria-label="Previous period">‹</button>
         <div class="period" id="wfPeriod" aria-live="polite"></div>
@@ -1788,7 +1789,7 @@ function boot(){
 try{ boot(); }catch(e){ console.error("RTB Review Panel", e); }
 })();
 </script>
-<script src="revops-rtb.js?v=20261127e"></script>
+<script src="revops-rtb.js?v=20261203a"></script>
 <script src="revops-trigger-review.js?v=20261201a"></script>
 <script>
 /* RevOps L10 tabs: one section at a time; the pick is kept in the URL (#rtb, #review) and in this browser */

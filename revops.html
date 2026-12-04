@@ -554,6 +554,7 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
 #rtbReview textarea.trg-note{min-height:72px;resize:vertical}
 @media (max-width:680px){#rtbReview .trg-opt{padding:12px}#rtbReview .rev-group-head{padding-left:14px;padding-right:14px}}
 </style>
+<link rel="stylesheet" href="revops-grokbot.css?v=20261205a">
 </head>
 <body>
 <div class="wrap">
@@ -568,6 +569,7 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
     <button type="button" role="tab" id="tab-rtb" aria-controls="wfSec" data-t="rtb" aria-selected="false" tabindex="-1">JF RTB report</button>
     <button type="button" role="tab" id="tab-cst" aria-controls="cstSec" data-t="cst" aria-selected="false" tabindex="-1">CST RTB report</button>
     <button type="button" role="tab" id="tab-review" aria-controls="rtbReview" data-t="review" aria-selected="false" tabindex="-1">Review Panel <span class="ro-badge" id="roReviewBadge" hidden></span></button>
+    <button type="button" role="tab" id="tab-grok" aria-controls="gbSec" data-t="grok" aria-selected="false" tabindex="-1">Grok Bot <span class="ro-badge gb-attn" id="roGrokBadge" hidden></span></button>
   </nav>
 
   <section id="wfSec" aria-labelledby="wfTitle" role="tabpanel" data-tab="rtb" hidden>
@@ -599,6 +601,18 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
       </div>
     </div>
     <div id="csBody"></div>
+  </section>
+
+  <section id="gbSec" aria-labelledby="gbTitle" role="tabpanel" data-tab="grok" hidden>
+    <div class="sec-head">
+      <h2 id="gbTitle">Grok Bot progress</h2>
+      <div class="nav">
+        <div class="seg" id="gbTeam" role="group" aria-label="Team"><button type="button" data-team="all" aria-pressed="true">All</button><button type="button" data-team="jf" aria-pressed="false">JF</button><button type="button" data-team="cst" aria-pressed="false">CST</button></div>
+        <button type="button" class="btn ghost" id="gbRefresh">Refresh</button>
+      </div>
+    </div>
+    <p class="gb-fresh" id="gbFresh" aria-live="polite"></p>
+    <div id="gbBody"><div class="gb-empty"><b>Loading…</b></div></div>
   </section>
 
   <section id="rtbReview" aria-labelledby="rtbTitle" role="tabpanel" data-tab="review" hidden>
@@ -1845,6 +1859,7 @@ try{ boot(); }catch(e){ console.error("RTB Review Panel", e); }
 <script src="revops-rtb.js?v=20261204v"></script>
 <script src="revops-cst.js?v=20261203b"></script>
 <script src="revops-trigger-review.js?v=20261201a"></script>
+<script src="revops-grokbot.js?v=20261205a"></script>
 <script>
 /* RevOps L10 tabs: one section at a time; the pick is kept in the URL (#rtb, #review) and in this browser */
 (function(){

@@ -380,8 +380,8 @@ function pageTablesHtml(p, y){
   };
   return '<h3 class="wf-h3">By landing page: visitors, companies identified, MSPs</h3>'+
     '<p class="wf-lede">Each company counts once, under the first page it hit in the '+UNIT()+'. Click a page to see its companies.</p>'+
-    table(groups.filter(g=>g.rel), "pgr", "Pages we want MSPs on")+
-    table(groups, "pga", "All landing pages");
+    table(groups.filter(g=>g.rel), "pgr", "Key pages with resolution rates")+
+    table(groups, "pga", "All landing pages with resolution rates");
 }
 const median = a => { if(!a.length) return null; const s = a.slice().sort((x,y)=>x-y), m = s.length>>1; return s.length%2 ? s[m] : (s[m-1]+s[m])/2; };
 const pct = (a,b) => b ? Math.round(100*a/b)+"%" : "–";
@@ -502,8 +502,8 @@ function render(){
         visNa && visH ? (visNa.u-visH.u).toLocaleString("en-US")+" likely bots left out" : "",
         "Visits that landed on blog posts, careers or jobs pages left out",
         "Source: Google Analytics, jumpfactor.net"]) +
-      arrow("Not a conversion: one company can be many people, and the product names only some companies") : "")+
-    card("fco", y.all.length, cstOnly ? "Companies the product named on the CST site" : "Companies the product named", [
+      arrow("Not a conversion: one company can be many people, and only some companies get identified") : "")+
+    card("fco", y.all.length, cstOnly ? "Companies identified on the CST site" : "Companies identified", [
         S.site==="all" ? "JF site "+y.all.filter(c=>c.sites.has("jf")).length.toLocaleString("en-US")+", plus "+y.all.filter(c=>!c.sites.has("jf")).length+" MSPs seen only on the CST site" : "",
         y.seen.length.toLocaleString("en-US")+" had visited before, "+y.back.length+" came back another day this "+UNIT(),
         srcLine ? "By source: "+srcLine : ""])+

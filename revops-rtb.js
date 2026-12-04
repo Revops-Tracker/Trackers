@@ -499,10 +499,12 @@ function render(){
   const coL = S.site==="all" ? y.all.filter(c=>c.sites.has("jf")) : y.all, coN = coL.length, cstOnlyMsp = y.all.length - coN;
   const flowLists = {fco:coL, fmsp:y.msp, freach:y.reached};
   const flowHtml = '<div class="wf-flow'+(jf ? "" : " n3")+'">'+
-    (jf ? card("", visH ? visH.u : gaWait ? "…" : null, "People on our site we can sell to", [
+    // 12-04 PM: US + Canada visitors, before the bot filter: that filter also drops people whose company network runs through a
+    // cloud proxy, the very visitors the product names companies for, so it made companies look bigger than the visitors
+    (jf ? card("", visNa ? visNa.u : gaWait ? "…" : null, "People on our site we can sell to", [
         visOk ? visOk.u.toLocaleString("en-US")+" unique visitors in total" : gaWait ? "Asking Google Analytics…" : "Google Analytics not loaded",
         visOk && visNa ? (visOk.u-visNa.u).toLocaleString("en-US")+" outside the US and Canada left out" : "",
-        visNa && visH ? (visNa.u-visH.u).toLocaleString("en-US")+" likely bots left out" : "",
+        visNa && visH ? (visNa.u-visH.u).toLocaleString("en-US")+" of them look like bots or cloud proxies (kept: real company networks often do)" : "",
         "Visits that landed on blog posts, careers or jobs pages left out",
         "Source: Google Analytics, jumpfactor.net"]) +
       arrow("Not a conversion: one company can be many people, and only some companies get identified") : "")+

@@ -3,7 +3,7 @@
    Website visitors -> companies identified -> MSPs -> where each MSP stood in HubSpot on the hit day ->
    handed to a rep (owned deals: the rep is DMed at the hit; everything else: when TVL hands it to a BDR) ->
    worked (first call, outgoing email or meeting on the company after the hit) -> worked within 1 business day -> booked a call.
-   Data: lb-auto GET /rtb = Supabase rtb_l10_payload() (same feed as the Sales L10 rows, n8n MG3H1WGmKz9AsL0X daily 7:45).
+   Data: lb-auto GET /rtb = Supabase rtb_l10_payload() (same feed as the Sales L10 rows, n8n MG3H1WGmKz9AsL0X daily 7:45, and hourly 8am-8pm ET via the refresh chain aSaYa7GOzZvUmCO6 since 12-04).
      hits  [date, domain, seg, cst, class, stage, routed, first hit time, first touch time, touch type, touched by]
      down  [date, domain, t|c]     books [booking day, company domain]
      src   [date, site jf|cst, domain, sources, flags]  (11-24) every company the product team identified, before our engine
@@ -43,7 +43,7 @@ const BUCKETS = [
   {k:"client",        label:"Client",                    how:"out", tip:"Closed-won before the hit. Not routed."},
   {k:"dq_deal",       label:"DQ'd deal",                 how:"out", tip:"DQ'd before the hit. Not routed."},
   {k:"cst_deal",      label:"Open CST deal",             how:"out", tip:"Has an open CST deal: CST's to work. Not routed here."},
-  {k:"",              label:"Stage not checked yet",     how:"out", tip:"The 7:45 job hasn't looked it up yet."},
+  {k:"",              label:"Stage not checked yet",     how:"out", tip:"The hourly update hasn't looked it up yet."},
 ];
 const BK = Object.fromEntries(BUCKETS.map(b=>[b.k, b]));
 const NO_BOOK = new Set(["live_deal","client","dq_deal",""]);
@@ -560,7 +560,7 @@ function render(){
     {k:"xcstdeal", l:"Open CST deal", sub:"CST's to work, not JF's."},
     {k:"xcst", l:"On CST's business line", sub:"HubSpot puts the company on the CST business line, so it isn't in JF's queue."},
     {k:"xself", l:"Booked a call themselves on the visit", sub:"Booked in the 3 days before the hit reached us, or within 2 hours after with no rep touch first: an inbound booking, not an RTB lead."},
-    {k:"xunchk", l:"HubSpot stage not checked yet", sub:"The 7:45 job hasn't looked the company up yet."},
+    {k:"xunchk", l:"HubSpot stage not checked yet", sub:"The hourly update hasn't looked the company up yet."},
   ].map(r=>({...r, L:stopped.filter(c=>exWhy(c)===r.k)}));
   const exRows = [
     {div:(cstOnly ? "Before reaching us" : "Before our engine")+" · "+missed.length+" of the "+y.msp.length+" MSPs never reached us"},
@@ -630,7 +630,7 @@ function render(){
       'Companies = every company the product identified, under the page group of the first page it hit in the period. Identified per visitor = companies / US + Canada visitors (a rough ratio: one company can be several people). MSP share = MSPs the product scored / companies. '+
       (S.site==="all" ? 'CST site (cross-seeds) lists only the MSPs identified on cloudsecuretech.com pages (its non-MSPs are CST prospects), so its MSP share is 100% by definition and it has no JF visitors. ' : '')+
       'Only jumpfactor.net pages count as the JF site (12-04): hits the product logs on other websites are left out, and cloudsecuretech.com pages count as CST. Page groups and their rules live in Supabase rtb_page_groups. ' : '')+
-    'Data from Aug 17, refreshed daily at 7:45am.</p>';
+    'Data from Aug 17, updated every hour from 8am to 8pm ET.</p>';
 }
 function listSrcHtml(list){
   if(!list || !list.length) return '<div class="wf-list"><p class="wf-none">None</p></div>';
@@ -690,7 +690,7 @@ const etFmt = new Intl.DateTimeFormat("en-US", {timeZone:"America/Toronto", mont
 function fresh(msg, err){
   const el = $("wfFresh"); if(!el) return;
   el.classList.toggle("err", !!err);
-  el.textContent = msg || ("Data updates every morning at 7:45 ET"+(S.refreshedAt ? " · last refreshed "+etFmt.format(new Date(S.refreshedAt))+" ET" : "")+". Refresh pulls the latest now.");
+  el.textContent = msg || ("Data updates every hour, 8am to 8pm ET"+(S.refreshedAt ? " · last refreshed "+etFmt.format(new Date(S.refreshedAt))+" ET" : "")+". Refresh pulls the latest now.");
 }
 async function rtbRefresh(){
   const btn = $("wfRefresh"); btn.disabled = true; btn.textContent = "Refreshing…";

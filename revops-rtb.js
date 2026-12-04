@@ -360,21 +360,23 @@ function pageTablesHtml(p, y){
   const D = S.data; if(!D.PG || !D.PG.length) return "";
   const by = new Map(D.PG.map(g=>[g.id, []]));
   y.all.forEach(c=>{ (by.get(c.pg0) || by.get(99) || []).push(c); });
-  const vH = pageVisitors(p, "nah"), vA = pageVisitors(p, "all"), wait = vH==="loading" || vA==="loading";
+  // 12-04 PM: base = US + Canada visitors WITHOUT the bot filter: the bot filter drops people behind corporate cloud proxies,
+  // the very visitors the product can name a company for, so companies could exceed "bots out" visitors on a page
+  const vN = pageVisitors(p, "na"), vH = pageVisitors(p, "nah"), vA = pageVisitors(p, "all"), wait = [vN, vH, vA].includes("loading");
   const vis = (m, id) => id===98 || !m || m==="loading" ? null : ((m.get(id)||{}).u || 0);
   const num = n => n==null ? (wait ? "…" : "–") : n.toLocaleString("en-US");
   const groups = D.PG.filter(g=>g.id!==98 || S.site==="all");
   const table = (G, key, title) => {
-    let tH = 0, tA = 0, tC = 0, tM = 0, tCv = 0;
-    const tr = G.map(g=>{ const L = by.get(g.id) || [], M = L.filter(c=>c.msp).length, h1 = vis(vH, g.id), a1 = vis(vA, g.id);
-      tC += L.length; tM += M; if(h1!=null){ tH += h1; tCv += L.length; } if(a1!=null) tA += a1;
+    let tN = 0, tH = 0, tA = 0, tC = 0, tM = 0, tCv = 0;
+    const tr = G.map(g=>{ const L = by.get(g.id) || [], M = L.filter(c=>c.msp).length, n1 = vis(vN, g.id), h1 = vis(vH, g.id), a1 = vis(vA, g.id);
+      tC += L.length; tM += M; if(n1!=null){ tN += n1; tCv += L.length; } if(h1!=null) tH += h1; if(a1!=null) tA += a1;
       return '<tr><th scope="row"><button type="button" class="wf-pgbtn" data-step="'+key+g.id+'" aria-expanded="'+(S.open===key+g.id)+'"'+(L.length ? "" : " disabled")+'>'+h(g.name)+'</button>'+(g.note ? '<small>'+h(g.note)+'</small>' : '')+'</th>'+
-        '<td>'+num(h1)+'</td><td>'+num(a1)+'</td><td>'+L.length.toLocaleString("en-US")+'</td>'+
-        '<td>'+(h1 ? pct(L.length, h1) : "–")+'</td><td>'+M+'</td><td>'+pct(M, L.length)+'</td></tr>'; }).join("");
-    const tot = '<tr class="tot"><th scope="row">Total<small>visitors added up across the rows</small></th><td>'+num(wait ? null : tH)+'</td><td>'+num(wait ? null : tA)+'</td><td>'+tC.toLocaleString("en-US")+'</td>'+
-      '<td>'+(tH ? pct(tCv, tH) : "–")+'</td><td>'+tM+'</td><td>'+pct(tM, tC)+'</td></tr>';
+        '<td>'+num(n1)+'</td><td>'+num(h1)+'</td><td>'+num(a1)+'</td><td>'+L.length.toLocaleString("en-US")+'</td>'+
+        '<td>'+(n1 ? pct(L.length, n1) : "–")+'</td><td>'+M+'</td><td>'+pct(M, L.length)+'</td></tr>'; }).join("");
+    const tot = '<tr class="tot"><th scope="row">Total<small>visitors added up across the rows</small></th><td>'+num(wait ? null : tN)+'</td><td>'+num(wait ? null : tH)+'</td><td>'+num(wait ? null : tA)+'</td><td>'+tC.toLocaleString("en-US")+'</td>'+
+      '<td>'+(tN ? pct(tCv, tN) : "–")+'</td><td>'+tM+'</td><td>'+pct(tM, tC)+'</td></tr>';
     const open = G.find(g=>S.open===key+g.id);
-    return '<h4 class="wf-h4">'+h(title)+'</h4><div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Landing page</th><th>Visitors <small>US + Canada, bots out</small></th><th>All visitors</th>'+
+    return '<h4 class="wf-h4">'+h(title)+'</h4><div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Landing page</th><th>Visitors <small>US + Canada</small></th><th>Bots out <small>of them</small></th><th>All visitors <small>any country</small></th>'+
       '<th>Companies identified</th><th>Identified <small>per visitor</small></th><th>MSPs</th><th>MSP share <small>of companies</small></th></tr></thead><tbody>'+tr+tot+'</tbody></table></div>'+
       (open ? '<div class="wf-card wf-panel">'+listSrcHtml(by.get(open.id))+'</div>' : "");
   };
@@ -494,7 +496,8 @@ function render(){
   const arrow = t => '<div class="wf-arr"><span>'+h(t)+'</span></div>';
   const mspTone = y.msp.length ? (y.reached.length/y.msp.length >= .9 ? "ahead" : "behind") : "";
   const missed = y.msp.filter(c=>c.why && !c.late);
-  const flowLists = {fco:y.all, fmsp:y.msp, freach:y.reached};
+  const coL = S.site==="all" ? y.all.filter(c=>c.sites.has("jf")) : y.all, coN = coL.length, cstOnlyMsp = y.all.length - coN;
+  const flowLists = {fco:coL, fmsp:y.msp, freach:y.reached};
   const flowHtml = '<div class="wf-flow'+(jf ? "" : " n3")+'">'+
     (jf ? card("", visH ? visH.u : gaWait ? "…" : null, "People on our site we can sell to", [
         visOk ? visOk.u.toLocaleString("en-US")+" unique visitors in total" : gaWait ? "Asking Google Analytics…" : "Google Analytics not loaded",
@@ -503,12 +506,14 @@ function render(){
         "Visits that landed on blog posts, careers or jobs pages left out",
         "Source: Google Analytics, jumpfactor.net"]) +
       arrow("Not a conversion: one company can be many people, and only some companies get identified") : "")+
-    card("fco", y.all.length, cstOnly ? "Companies identified on the CST site" : "Companies identified", [
-        S.site==="all" ? "JF site "+y.all.filter(c=>c.sites.has("jf")).length.toLocaleString("en-US")+", plus "+y.all.filter(c=>!c.sites.has("jf")).length+" MSPs seen only on the CST site" : "",
+    // 12-04 PM: in the All view the box counts JF-site companies only, so it compares with the JF visitors above;
+    // MSPs seen only on the CST site never visited jumpfactor.net and join at the MSP step
+    card("fco", coN, cstOnly ? "Companies identified on the CST site" : "Companies identified", [
+        cstOnlyMsp ? "Plus "+cstOnlyMsp+" MSPs seen only on the CST site (no visit to our site), added at the MSP step" : "",
         y.seen.length.toLocaleString("en-US")+" had visited before, "+y.back.length+" came back another day this "+UNIT(),
         srcLine ? "By source: "+srcLine : ""])+
     arrow(y.non.length.toLocaleString("en-US")+" not MSPs: not ours to work (CST's prospects), so not sent")+
-    card("fmsp", y.msp.length, "MSPs", [pct(y.msp.length, y.all.length)+" of the companies, scored by the product",
+    card("fmsp", y.msp.length, "MSPs", [pct(y.msp.length - cstOnlyMsp, coN)+" of the companies, scored by the product"+(cstOnlyMsp ? " (+"+cstOnlyMsp+" CST-only)" : ""),
         "visitor named for "+y.person.length+" of them"])+
     arrow(missed.length ? missed.length+" never reached us: named under Excluded, and why" : y.late.length ? "every other MSP was re-sent later" : "every MSP reached us")+
     card("freach", y.reached.length, cstOnly ? "Reached us as cross-seeds" : "Reached our engine", [
@@ -619,10 +624,10 @@ function render(){
     'HubSpot flags are read as they are today (daily 7:40): MSPs later flagged not-MSP or permanently excluded leave the MSP count, companies HubSpot puts on the CST business line are not routable here, and "in the fishing queue" uses the JF RTB Fishing Queue rules (To Do, RTB active, standard or high intent). '+
     'CST cross-seeds = MSPs seen on cloudsecuretech.com pages; our engine (Step 1 + Step 2) routes them exactly like JF-site hits, so "All" counts both. '+
     '"Re-sent" = an MSP hit missed at the time and re-sent to our engine later (Dec 3: 148 November MSPs lost to the pre-Nov 24 bridge bugs). It counts on its original hit day, is not counted as reached on time, and its worked and booked clocks start at the re-send. '+
-    (jf ? 'By landing page (12-04): visitors = people who started a visit on a page in that group (Google Analytics landing page, US + Canada with likely bots left out; all visitors in the next column). Someone who lands on two pages of the same group in the period counts twice, so the rows add up to more than the unique total at the top, and blog / careers / jobs visitors show here even though the top total leaves them out. '+
+    (jf ? 'By landing page (12-04): visitors = people who started a visit on a page in that group (Google Analytics landing page, US + Canada; "Bots out" is the same with likely bots left out, "All visitors" any country). The base for identified per visitor is US + Canada before the bot filter: the bot filter also drops people whose company network runs through a cloud proxy, the very visitors the product can name a company for. Someone who lands on two pages of the same group in the period counts twice, so the rows add up to more than the unique total at the top, and blog / careers / jobs visitors show here even though the top total leaves them out. '+
       'Companies = every company the product identified, under the page group of the first page it hit in the period. Identified per visitor = companies / US + Canada visitors (a rough ratio: one company can be several people). MSP share = MSPs the product scored / companies. '+
       (S.site==="all" ? 'CST site (cross-seeds) lists only the MSPs identified on cloudsecuretech.com pages (its non-MSPs are CST prospects), so its MSP share is 100% by definition and it has no JF visitors. ' : '')+
-      'Page groups and their rules live in Supabase rtb_page_groups. ' : '')+
+      'Only jumpfactor.net pages count as the JF site (12-04): hits the product logs on other websites are left out, and cloudsecuretech.com pages count as CST. Page groups and their rules live in Supabase rtb_page_groups. ' : '')+
     'Data from Aug 17, refreshed daily at 7:45am.</p>';
 }
 function listSrcHtml(list){

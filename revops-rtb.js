@@ -10,6 +10,10 @@
            (n8n hGVLl6MHWvYTqBd6 copies the product MariaDB daily 7:30). flags: 1 product scored MSP, 2 person email,
            4 seen on an earlier day, 8 already in the product leads table (the bridge never forwards it),
            16 our engine received it (JF stream), 32 received as a CST cross-seed
+     src[5] (12-04) page group of the company's first page that day (Supabase rtb_page_groups / rtb_page_group())
+     pg    [id, order, name, regex, relevant, note]  (12-04) landing-page groups, one rule list for SQL and this page
+     ga_pg [grain, start, grp, page group, sessions, users]  (12-04) GA visitors per page group per stored week / month
+           (n8n MG3H1 "Save GA pages" -> rtb_ga_page); other ranges use /rtb-ga's pages list, grouped here with the same rules
      resend [logged day, domain, original hit day, site, window from, window to, batch]  (12-03) hits re-sent to our engine
            later (table rtb_resend: 148 Nov MSPs lost to the pre-Nov-24 bridge bugs, re-sent Dec 3). The report moves each
            re-sent hit back to its original day, tags it "re-sent Dec 3" and starts its rep clock at the re-send.
@@ -191,9 +195,11 @@ function srcCohort(p){
     // 12-02: "all" = everything identified on the JF site + the MSPs identified on the CST site (CST-site non-MSPs are CST's prospects)
     if((S.site==="all" ? !(r.site==="jf" || (r.f & F.MSP)) : r.site!==S.site) || r.d < p.start || r.d > p.end) return;
     let c = by.get(r.dom);
-    if(!c){ c = {dom:r.dom, first:r.d, srcs:new Set(), f0:r.f, f:0, days:0}; by.set(r.dom, c); }
+    if(!c){ c = {dom:r.dom, first:r.d, srcs:new Set(), f0:r.f, f:0, days:0, pg0:r.pg}; by.set(r.dom, c); }
     c.days++; c.f |= r.f; (c.sites = c.sites || new Set()).add(r.site); r.srcs.forEach(s=>c.srcs.add(s));
-    if(r.d < c.first){ c.first = r.d; c.f0 = r.f; }
+    // 12-04: page group = the first page of the company's first day in the period (a JF-site page wins over a CST one that day)
+    if(r.d < c.first){ c.first = r.d; c.f0 = r.f; c.pg0 = r.pg; }
+    else if(r.d===c.first && r.site==="jf" && c.pg0===98) c.pg0 = r.pg;
   });
   const all = [...by.values()];
   all.forEach(c=>{
@@ -335,6 +341,48 @@ function gaRange(from, to){
     .then(r=>r.json().catch(()=>({ok:false}))).then(j=>{ S.gaR[rk] = j && j.ok ? j : {ok:false}; render(); })
     .catch(()=>{ S.gaR[rk] = {ok:false}; render(); });
 }
+/* ---------- 12-04: by landing page ---------- */
+// same path rule as Supabase rtb_page_path(): lower case, no scheme / jumpfactor host, no query, no trailing slash
+const pgPath = p => { p = String(p||"").toLowerCase().replace(/^(https?:\/\/)?[a-z0-9.-]*jumpfactor\.net/, "").replace(/[?#].*$/, "").replace(/\/+$/, ""); return p || "/"; };
+const pgOf = page => { const q = pgPath(page), g = S.data.PG.find(g=>g.rx && g.rx.test(q)); return g ? g.id : 99; };
+// GA visitors per page group: Map(group id -> {s, u}); "loading" while the on-demand range is on its way; null = not available
+function pageVisitors(p, grp){
+  const st = s2d(p.start), wk = S.view==="week" && st.getUTCDay()===1, mo = S.view==="month" && p.start.slice(8)==="01";
+  const k = (wk ? "w" : "m")+"|"+p.start+"|"+grp;
+  if((wk || mo) && S.data.gapg.has(k)) return S.data.gapg.get(k);
+  const y = add(torNow(),-1), end = p.end > y ? y : p.end, R = S.gaR[p.start+"|"+end];
+  if(R && R.ok && R.pages && R.pages[grp]){ const m = new Map();
+    R.pages[grp].forEach(([pg, u, s])=>{ const id = pgOf(pg), x = m.get(id) || {s:0, u:0}; x.u += +u||0; x.s += +s||0; m.set(id, x); }); return m; }
+  if(!R){ gaRange(p.start, end); return "loading"; }
+  return R.loading ? "loading" : null;
+}
+function pageTablesHtml(p, y){
+  const D = S.data; if(!D.PG || !D.PG.length) return "";
+  const by = new Map(D.PG.map(g=>[g.id, []]));
+  y.all.forEach(c=>{ (by.get(c.pg0) || by.get(99) || []).push(c); });
+  const vH = pageVisitors(p, "nah"), vA = pageVisitors(p, "all"), wait = vH==="loading" || vA==="loading";
+  const vis = (m, id) => id===98 || !m || m==="loading" ? null : ((m.get(id)||{}).u || 0);
+  const num = n => n==null ? (wait ? "…" : "–") : n.toLocaleString("en-US");
+  const groups = D.PG.filter(g=>g.id!==98 || S.site==="all");
+  const table = (G, key, title) => {
+    let tH = 0, tA = 0, tC = 0, tM = 0, tCv = 0;
+    const tr = G.map(g=>{ const L = by.get(g.id) || [], M = L.filter(c=>c.msp).length, h1 = vis(vH, g.id), a1 = vis(vA, g.id);
+      tC += L.length; tM += M; if(h1!=null){ tH += h1; tCv += L.length; } if(a1!=null) tA += a1;
+      return '<tr><th scope="row"><button type="button" class="wf-pgbtn" data-step="'+key+g.id+'" aria-expanded="'+(S.open===key+g.id)+'"'+(L.length ? "" : " disabled")+'>'+h(g.name)+'</button>'+(g.note ? '<small>'+h(g.note)+'</small>' : '')+'</th>'+
+        '<td>'+num(h1)+'</td><td>'+num(a1)+'</td><td>'+L.length.toLocaleString("en-US")+'</td>'+
+        '<td>'+(h1 ? pct(L.length, h1) : "–")+'</td><td>'+M+'</td><td>'+pct(M, L.length)+'</td></tr>'; }).join("");
+    const tot = '<tr class="tot"><th scope="row">Total<small>visitors added up across the rows</small></th><td>'+num(wait ? null : tH)+'</td><td>'+num(wait ? null : tA)+'</td><td>'+tC.toLocaleString("en-US")+'</td>'+
+      '<td>'+(tH ? pct(tCv, tH) : "–")+'</td><td>'+tM+'</td><td>'+pct(tM, tC)+'</td></tr>';
+    const open = G.find(g=>S.open===key+g.id);
+    return '<h4 class="wf-h4">'+h(title)+'</h4><div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Landing page</th><th>Visitors <small>US + Canada, bots out</small></th><th>All visitors</th>'+
+      '<th>Companies identified</th><th>Identified <small>per visitor</small></th><th>MSPs</th><th>MSP share <small>of companies</small></th></tr></thead><tbody>'+tr+tot+'</tbody></table></div>'+
+      (open ? '<div class="wf-card wf-panel">'+listSrcHtml(by.get(open.id))+'</div>' : "");
+  };
+  return '<h3 class="wf-h3">By landing page: visitors, companies identified, MSPs</h3>'+
+    '<p class="wf-lede">Each company counts once, under the first page it hit in the '+UNIT()+'. Click a page to see its companies.</p>'+
+    table(groups.filter(g=>g.rel), "pgr", "Pages we want MSPs on")+
+    table(groups, "pga", "All landing pages");
+}
 const median = a => { if(!a.length) return null; const s = a.slice().sort((x,y)=>x-y), m = s.length>>1; return s.length%2 ? s[m] : (s[m-1]+s[m])/2; };
 const pct = (a,b) => b ? Math.round(100*a/b)+"%" : "–";
 
@@ -452,6 +500,7 @@ function render(){
         visOk ? visOk.u.toLocaleString("en-US")+" unique visitors in total" : gaWait ? "Asking Google Analytics…" : "Google Analytics not loaded",
         visOk && visNa ? (visOk.u-visNa.u).toLocaleString("en-US")+" outside the US and Canada left out" : "",
         visNa && visH ? (visNa.u-visH.u).toLocaleString("en-US")+" likely bots left out" : "",
+        "Visits that landed on blog posts, careers or jobs pages left out",
         "Source: Google Analytics, jumpfactor.net"]) +
       arrow("Not a conversion: one company can be many people, and the product names only some companies") : "")+
     card("fco", y.all.length, cstOnly ? "Companies the product named on the CST site" : "Companies the product named", [
@@ -549,6 +598,7 @@ function render(){
     '<h3 class="wf-h3">Inside our engine</h3><div class="wf-card"><ol class="wf-steps">'+steps.map(s=>stepRow(s)).join("")+'</ol></div>'+
     '<h3 class="wf-h3">Excluded, and why</h3><p class="wf-lede">Every company that stopped, under one named reason. Click a reason to see the companies.</p>'+
     '<div class="wf-card"><ol class="wf-steps">'+exRows.map(s=>stepRow(s)).join("")+'</ol></div>'+
+    (jf ? pageTablesHtml(p, y) : '')+
     (jf && (S.view==="week" || S.view==="month" || S.view==="quarter") ? '<h3 class="wf-h3">Trend: is the drop-off shrinking?</h3>'+trendHtml() : '')+
     '<h3 class="wf-h3">By source: where each feed drops off before our engine</h3>'+
     '<div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Source</th><th>Companies identified</th><th>Visited before</th><th>Scored MSP</th><th>MSP: already a lead</th><th>MSP: no contact email</th><th>MSP: with email</th><th>MSPs that reached us</th></tr></thead><tbody>'+
@@ -569,6 +619,10 @@ function render(){
     'HubSpot flags are read as they are today (daily 7:40): MSPs later flagged not-MSP or permanently excluded leave the MSP count, companies HubSpot puts on the CST business line are not routable here, and "in the fishing queue" uses the JF RTB Fishing Queue rules (To Do, RTB active, standard or high intent). '+
     'CST cross-seeds = MSPs seen on cloudsecuretech.com pages; our engine (Step 1 + Step 2) routes them exactly like JF-site hits, so "All" counts both. '+
     '"Re-sent" = an MSP hit missed at the time and re-sent to our engine later (Dec 3: 148 November MSPs lost to the pre-Nov 24 bridge bugs). It counts on its original hit day, is not counted as reached on time, and its worked and booked clocks start at the re-send. '+
+    (jf ? 'By landing page (12-04): visitors = people who started a visit on a page in that group (Google Analytics landing page, US + Canada with likely bots left out; all visitors in the next column). Someone who lands on two pages of the same group in the period counts twice, so the rows add up to more than the unique total at the top, and blog / careers / jobs visitors show here even though the top total leaves them out. '+
+      'Companies = every company the product identified, under the page group of the first page it hit in the period. Identified per visitor = companies / US + Canada visitors (a rough ratio: one company can be several people). MSP share = MSPs the product scored / companies. '+
+      (S.site==="all" ? 'CST site (cross-seeds) lists only the MSPs identified on cloudsecuretech.com pages (its non-MSPs are CST prospects), so its MSP share is 100% by definition and it has no JF visitors. ' : '')+
+      'Page groups and their rules live in Supabase rtb_page_groups. ' : '')+
     'Data from Aug 17, refreshed daily at 7:45am.</p>';
 }
 function listSrcHtml(list){
@@ -606,7 +660,12 @@ async function load(){
     const down = new Map(); (j.down||[]).forEach(([d, dom, k])=>{ const x = down.get(dom) || {t:[], c:[]}; x[k].push(d); down.set(dom, x); });
     // books: [day, domain, booked_at] (booked_at since 11-25; older payloads fall back to noon that day)
     const books = new Map(); (j.books||[]).forEach(([d, dom, at])=>{ (books.get(dom) || books.set(dom, []).get(dom)).push({d, t:Date.parse(at || (d+"T12:00:00-05:00"))}); });
-    const src = (j.src||[]).map(([d, site, dom, s, f])=>({d, site, dom, srcs:String(s||"").split(",").filter(Boolean), f:+f||0}));
+    const src = (j.src||[]).map(([d, site, dom, s, f, pg])=>({d, site, dom, srcs:String(s||"").split(",").filter(Boolean), f:+f||0, pg:+pg||99}));
+    // 12-04: landing-page groups + GA visitors per group for the stored weeks / months
+    const PG = (j.pg||[]).map(([id, ord, name, re, rel, note])=>{ let rx = null; try{ rx = re ? new RegExp(re, "i") : null; }catch(e){}
+      return {id:+id, ord:+ord, name, rel:!!rel, note:note||"", rx}; }).sort((a,b)=>a.ord-b.ord);
+    const gapg = new Map(); (j.ga_pg||[]).forEach(([g, start, grp, pg, s, u])=>{ const k = g+"|"+start+"|"+grp;
+      (gapg.get(k) || gapg.set(k, new Map()).get(k)).set(+pg, {s:+s||0, u:+u||0}); });
     const flags = new Map((j.flags||[]).map(([dom, b])=>[dom, +b||0]));
     // 12-03: re-sent hits go back to their original hit day, tagged with the re-send day (only the hit inside the re-send
     // window; a real visit the same day stays where it is)
@@ -614,7 +673,7 @@ async function load(){
     hits.forEach(x=>{ const r = resend.get(x.dom.replace(/^www\./, "")), t = Date.parse(x.at);
       if(r && x.d===r.on && t >= r.from && t <= r.to){ x.d = r.orig; x.resent = r.on; r.landed = true; } });
     hits.sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);
-    S.data = {ga, hits, down, books, src, flags, resend};
+    S.data = {ga, hits, down, books, src, flags, resend, PG, gapg};
     S.refreshedAt = j.refreshed_at || null;
   }catch(e){ S.err = e.message; }
   render(); fresh();

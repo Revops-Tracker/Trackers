@@ -350,6 +350,12 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
 :is(#wfSec,#cstSec) .wf-tbl td.leak{color:var(--behind)}
 /* JF RTB report 12-03: website -> companies -> MSPs -> reached flow, how-well-we-know bar, named exclusions */
 #wfSec .wf-lede{margin:-4px 0 8px;font-size:13px;color:var(--muted)}
+/* 12-04 By landing page tables */
+#wfSec .wf-h4{margin:14px 0 6px;font-size:14px;font-weight:700}
+#wfSec .wf-pgbtn{all:unset;cursor:pointer;font-weight:600;text-decoration:underline dotted;text-underline-offset:3px}
+#wfSec .wf-pgbtn:disabled{cursor:default;text-decoration:none}
+#wfSec .wf-pgbtn:focus-visible{outline:2px solid var(--accent,#2563eb);outline-offset:2px;border-radius:3px}
+#wfSec .wf-tbl tr.tot th,#wfSec .wf-tbl tr.tot td{font-weight:700;border-top:2px solid var(--line)}
 #wfSec .wf-flow{display:grid;grid-template-columns:1fr minmax(90px,130px) 1fr minmax(90px,130px) 1fr minmax(90px,130px) 1fr;align-items:stretch;margin-bottom:12px}
 #wfSec .wf-flow.n3{grid-template-columns:1fr minmax(90px,130px) 1fr minmax(90px,130px) 1fr}
 #wfSec .wf-fc{background:var(--panel);border:1px solid var(--line);border-radius:14px;min-width:0}
@@ -1834,7 +1840,7 @@ function boot(){
 try{ boot(); }catch(e){ console.error("RTB Review Panel", e); }
 })();
 </script>
-<script src="revops-rtb.js?v=20261203c"></script>
+<script src="revops-rtb.js?v=20261204p"></script>
 <script src="revops-cst.js?v=20261203b"></script>
 <script src="revops-trigger-review.js?v=20261201a"></script>
 <script>

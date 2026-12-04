@@ -194,6 +194,8 @@ html.view-reporting .lb-only{display:none!important}
 .nav button.btn{width:auto;padding:0 14px;font-size:15px;white-space:nowrap}
 .nav{flex-wrap:wrap}
 .nav .seg{margin-right:10px}
+/* 12-04: ‹ period › stays on one line together */
+.nav .pnav{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap}
 .nav .seg button{width:auto;height:auto;border:0;background:transparent;padding:8px 16px;font-size:14px;line-height:1.2;white-space:nowrap;border-radius:7px}
 .nav .seg button[aria-pressed="true"]{background:var(--panel);box-shadow:0 1px 2px rgba(20,33,61,.12)}
 .deal .pend{background:color-mix(in srgb,var(--fill) 12%,transparent);border-radius:8px;padding:6px 9px;font-size:13px;margin-top:6px}
@@ -574,9 +576,9 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
       <div class="nav">
         <div class="seg" id="wfSite" role="group" aria-label="Website"><button type="button" data-s="all" aria-pressed="true">All (JF + cross-seeds)</button><button type="button" data-s="jf" aria-pressed="false">JF site</button><button type="button" data-s="cst" aria-pressed="false">CST cross-seeds</button></div>
         <div class="seg" id="wfView" role="group" aria-label="View"><button type="button" data-v="week" aria-pressed="true">Weekly</button><button type="button" data-v="month" aria-pressed="false">Monthly</button><button type="button" data-v="quarter" aria-pressed="false">Quarterly</button><button type="button" data-v="ytd" aria-pressed="false">Year to date</button><button type="button" data-v="custom" aria-pressed="false">Custom</button></div>
-        <button type="button" id="wfPrev" aria-label="Previous period">‹</button>
+        <div class="pnav"><button type="button" id="wfPrev" aria-label="Previous period">‹</button>
         <div class="period" id="wfPeriod" aria-live="polite"></div>
-        <button type="button" id="wfNext" aria-label="Next period">›</button>
+        <button type="button" id="wfNext" aria-label="Next period">›</button></div>
         <button type="button" class="btn ghost" id="wfRefresh" title="Re-pull the RTB data now: product hits, HubSpot stages and rep touches, company flags. Takes about a minute.">Refresh</button>
       </div>
     </div>
@@ -591,9 +593,9 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
       <div class="nav">
         <div class="seg" id="csSite" role="group" aria-label="Stream"><button type="button" data-s="all" aria-pressed="true">All (CST + JF cross-seeds)</button><button type="button" data-s="cst" aria-pressed="false">CST site</button><button type="button" data-s="jf" aria-pressed="false">JF cross-seeds</button></div>
         <div class="seg" id="csView" role="group" aria-label="View"><button type="button" data-v="week" aria-pressed="true">Weekly</button><button type="button" data-v="month" aria-pressed="false">Monthly</button><button type="button" data-v="quarter" aria-pressed="false">Quarterly</button></div>
-        <button type="button" id="csPrev" aria-label="Previous period">‹</button>
+        <div class="pnav"><button type="button" id="csPrev" aria-label="Previous period">‹</button>
         <div class="period" id="csPeriod" aria-live="polite"></div>
-        <button type="button" id="csNext" aria-label="Next period">›</button>
+        <button type="button" id="csNext" aria-label="Next period">›</button></div>
       </div>
     </div>
     <div id="csBody"></div>
@@ -628,9 +630,9 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
       <div class="nav">
         <div class="seg" id="crTeam" role="group" aria-label="Team"><button type="button" data-t="jf" aria-pressed="true">JF</button><button type="button" data-t="cst" aria-pressed="false">CST</button></div>
         <div class="seg" id="crView" role="group" aria-label="View"><button type="button" data-v="week" aria-pressed="true">Weekly</button><button type="button" data-v="month" aria-pressed="false">Monthly</button><button type="button" data-v="quarter" aria-pressed="false">Quarterly</button></div>
-        <button type="button" id="crPrev" aria-label="Previous week">‹</button>
+        <div class="pnav"><button type="button" id="crPrev" aria-label="Previous week">‹</button>
         <div class="period" id="crWeekLabel" aria-live="polite"></div>
-        <button type="button" id="crNext" aria-label="Next week">›</button>
+        <button type="button" id="crNext" aria-label="Next week">›</button></div>
         <button class="btn ghost" type="button" id="crLatest" style="margin-left:6px">Latest</button>
       </div>
     </div>
@@ -1840,7 +1842,7 @@ function boot(){
 try{ boot(); }catch(e){ console.error("RTB Review Panel", e); }
 })();
 </script>
-<script src="revops-rtb.js?v=20261204p"></script>
+<script src="revops-rtb.js?v=20261204q"></script>
 <script src="revops-cst.js?v=20261203b"></script>
 <script src="revops-trigger-review.js?v=20261201a"></script>
 <script>

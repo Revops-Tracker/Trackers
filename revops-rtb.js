@@ -49,7 +49,7 @@ const BUCKETS = [
 const BK = Object.fromEntries(BUCKETS.map(b=>[b.k, b]));
 const NO_BOOK = new Set(["live_deal","client","dq_deal",""]);
 
-const S = { data:null, view:"week", site:"all", idx:0, open:null, err:"", gaR:{}, custom:null };
+const S = { data:null, view:"week", site:"all", idx:0, open:null, err:"", gaR:{}, custom:null, secOpen:{} };
 const F = { MSP:1, EMAIL:2, SEEN:4, LEAD:8, JF:16, CS:32, NA:64, OTH:128 };   // NA / OTH: visitor in US+Canada / elsewhere (11-27)
 const HF = { FOUND:1, NONMSP:2, EXCL:4, ACTIVE:8, JFLINE:16, TODO:32, INTENT:64 };
 /* where a TVL-bucket MSP with no TVL since the hit stands today (current HubSpot flags) */
@@ -648,32 +648,43 @@ function render(){
   const whoRows = Object.keys(who).sort((a,b)=>who[b].length-who[a].length).map(k=>{ const L = who[k];
     return '<tr><th scope="row">'+h(k)+'</th><td>'+L.length+'</td><td>'+L.filter(c=>c.fast).length+'</td><td>'+fmtBiz(median(L.map(c=>c.biz)))+'</td><td>'+
       ["call","email","meeting"].map(t=>{ const n = L.filter(c=>c.ttype===t).length; return n ? n+" "+t+(n>1?"s":"") : ""; }).filter(Boolean).join(", ")+'</td></tr>'; }).join("");
+  // 12-07 (Vianney: "a lot of this stuff can be collapsed and then opened as people want to"): every section below the tiles
+  // is a fold with a one-line answer on its header; only "Inside our engine" starts open. Open/closed is kept across re-renders.
+  const sec = (k, title, line, html) => { const open = k in S.secOpen ? S.secOpen[k] : k === "engine";
+    return '<details class="wf-sec" data-sec="'+k+'"'+(open ? " open" : "")+'><summary><span class="wf-sec-t">'+h(title)+'</span>'+(line ? '<span class="wf-sec-s">'+line+'</span>' : "")+'</summary><div class="wf-sec-b">'+html+'</div></details>'; };
+  const exReal = exRows.filter(r=>r && !r.div && r.n);
+  const exTop = exReal.slice().sort((a,b)=>b.n-a.n).slice(0, 3).map(r=>h(r.l)+" ("+r.n+")").join(" · ");
+  const whoTop = Object.keys(who).sort((a,b)=>who[b].length-who[a].length).slice(0, 3).map(k=>h(k)+" "+who[k].length).join(" · ");
+  const pageHtml = pageTablesHtml(p, y);
   body.innerHTML =
     '<div class="wf-tiles">'+tiles.map(t=>'<div class="wf-tile"><div class="wf-tn '+(t.tone||"")+'">'+h(t.n)+'</div><div class="wf-tl">'+h(t.l)+'</div><div class="wf-ts">'+h(t.s)+'</div></div>').join("")+'</div>'+
     (true ? (p.end < FIX_DAY ? '<div class="wf-mark before"><b>Before the Nov 24 fixes.</b> Repeat visitors, company-only hits and direct bridge posts were not reaching our engine in this period.</div>'
       : '<div class="wf-mark"><b>'+(p.start <= FIX_DAY ? "Fixes went live Nov 24, in this period." : "After the Nov 24 fixes.")+'</b> Repeat visitors, company-only MSP hits and bridge posts now reach our engine; emails count as touches.</div>') : '')+
     // 12-07 (Vianney: make it clear for the CEO what happened): the MSP check clean-up, shown on every period it changed
-    (p.end >= DEC7_FROM ? '<div class="wf-mark"><b>Dec 7: MSP check cleaned up.</b> '+h(DEC7_NOTE)+'</div>' : '')+
-    '<h3 class="wf-h3">From the website to our engine</h3>'+flowHtml+knowHtml+
-    '<h3 class="wf-h3">Inside our engine</h3><div class="wf-card"><ol class="wf-steps">'+steps.map(s=>stepRow(s)).join("")+'</ol></div>'+
-    '<h3 class="wf-h3">Excluded, and why</h3><p class="wf-lede">Every company that stopped, under one named reason. Click a reason to see the companies.</p>'+
-    '<div class="wf-card"><ol class="wf-steps">'+exRows.map(s=>stepRow(s)).join("")+'</ol></div>'+
-    pageTablesHtml(p, y)+
-    (jf && (S.view==="week" || S.view==="month" || S.view==="quarter") ? '<h3 class="wf-h3">Trend: is the drop-off shrinking?</h3>'+trendHtml() : '')+
-    '<h3 class="wf-h3">By source: where each feed drops off before our engine</h3>'+
+    (p.end >= DEC7_FROM ? '<details class="wf-mark wf-note"><summary><b>Dec 7: MSP check cleaned up.</b> Every company the old check stopped was re-checked; 8 missed MSPs were re-sent.</summary><p>'+h(DEC7_NOTE)+'</p></details>' : '')+
+    // 12-07: worked count corrected (calls logged only on a contact whose company is a duplicate record were missed); re-checked from Oct 1
+    (p.end >= "2026-10-01" ? '<details class="wf-mark wf-note"><summary><b>Dec 7: worked count corrected.</b> Calls logged on a contact, not on the company, now count.</summary><p>Reps call through Nooks, which logs the call on the contact. When that contact sat on a second (duplicate) HubSpot company record for the same business, the old check never saw the call, so the lead showed as not worked. A rep touch now counts if it is on the company or on anyone with an email at the company&#39;s domain. Every untouched hit from Oct 1 was re-checked on Dec 7.</p></details>' : '')+
+    sec("flow", "From the website to our engine", y.reached.length+" of "+y.msp.length+" MSPs reached our engine", flowHtml+knowHtml)+
+    sec("engine", "Inside our engine: handed, worked, booked", x.worked.length+" of "+x.act.length+" routable MSPs worked · "+x.booked.length+" booked",
+      '<p class="wf-lede">Click any step to see the companies in it, then switch between Included and Not included.</p><div class="wf-card"><ol class="wf-steps">'+steps.map(s=>stepRow(s)).join("")+'</ol></div>')+
+    sec("excluded", "Excluded, and why", exReal.length ? exTop : "nothing excluded",
+      '<p class="wf-lede">Every company that stopped, under one named reason. Click a reason to see the companies.</p><div class="wf-card"><ol class="wf-steps">'+exRows.map(s=>stepRow(s)).join("")+'</ol></div>')+
+    (true ? sec("reps", "Where the MSPs stood, and who worked them", whoTop ? "first touches: "+whoTop : "no rep touches yet",
+      '<div class="table-wrap"><table class="wf-tbl"><thead><tr><th>HubSpot on the hit day</th><th>MSPs</th><th>Handed to a rep</th><th>Worked</th><th>Within 1 business day</th><th>Median to first touch</th><th>Booked</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+      (whoRows ? '<h4 class="wf-h4">Who made the first touch</h4><div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Rep</th><th>First touches</th><th>Within 1 business day</th><th>Median time</th><th>How</th></tr></thead><tbody>'+whoRows+'</tbody></table></div>' : "")) : "")+
+    (pageHtml ? sec("pages", "By landing page", "visitors, companies identified and MSPs per page group", pageHtml.replace(/^<h3 class="wf-h3">[^<]*<\/h3>/, "")) : "")+
+    (jf && (S.view==="week" || S.view==="month" || S.view==="quarter") ? sec("trend", "Trend: is the drop-off shrinking?", "", trendHtml()) : '')+
+    sec("source", "By source: where each feed drops off before our engine", "", 
     '<div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Source</th><th>Companies identified</th><th>Visited before</th><th>Scored MSP</th><th>MSP: already a lead</th><th>MSP: no contact email</th><th>MSP: with email</th><th>MSPs that reached us</th></tr></thead><tbody>'+
-      (srcRows || '<tr><td colspan="8">No identified companies in this period.</td></tr>')+'</tbody></table></div>'+
-    (true ? '<h3 class="wf-h3">Where the MSPs stood, and what happened next</h3>'+
-    '<div class="table-wrap"><table class="wf-tbl"><thead><tr><th>HubSpot on the hit day</th><th>MSPs</th><th>Handed to a rep</th><th>Worked</th><th>Within 1 business day</th><th>Median to first touch</th><th>Booked</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
-    (whoRows ? '<h3 class="wf-h3">Who made the first touch</h3><div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Rep</th><th>First touches</th><th>Within 1 business day</th><th>Median time</th><th>How</th></tr></thead><tbody>'+whoRows+'</tbody></table></div>' : "") : "")+
-    '<p class="wf-foot">'+(jf ? 'Trend: one point per '+UNIT()+' (* = still in progress). Each rate is % of the step before it, so the latest points read low until they mature: worked needs a business day, booked up to 90 days. ' : '')+'Before our engine: every company the product team identified on '+(S.site==="all" ? "the JF site, plus the MSPs identified on the CST site," : S.site==="jf" ? "the JF site" : "the CST site")+' in the period (their hits database, copied daily at 7:30). '+
+      (srcRows || '<tr><td colspan="8">No identified companies in this period.</td></tr>')+'</tbody></table></div>')+
+    sec("how", "How this is counted", "", '<p class="wf-foot">'+(jf ? 'Trend: one point per '+UNIT()+' (* = still in progress). Each rate is % of the step before it, so the latest points read low until they mature: worked needs a business day, booked up to 90 days. ' : '')+'Before our engine: every company the product team identified on '+(S.site==="all" ? "the JF site, plus the MSPs identified on the CST site," : S.site==="jf" ? "the JF site" : "the CST site")+' in the period (their hits database, copied daily at 7:30). '+
     'A company counts once per period; a company seen by two feeds counts under each source in the source table. '+
     '"Already a lead" = the company was in the product leads table before its first hit in the period: the bridge workflow (n8n tchdb48F6TpJ4081) did not forward it until Nov 24, so repeat visitors were lost. '+
     '"No contact email" = until Nov 24 the bridge sent it to Clay only, and it reached us only if Clay sent it back. '+
     'Since Nov 24 both go straight to our engine, and Step 1 reads the bridge posts it used to drop. '+
     'Reached = our engine logged the company from the day before to 3 days after the hit, on any RTB stream (JF or CST cross-seed). '+
     (true ? 'Inside our engine: '+'Cohort: companies hit in the period, followed to today, one line per company (its first hit in the period decides the stage). ' : '')+
-    'Worked = the first call (any attempt), outgoing email or meeting logged on the company in HubSpot after the hit, by anyone. Times are business time: 9am to 6pm Toronto, Monday to Friday (1 day = 9 hours). '+
+    'Worked = the first call (any attempt), outgoing email or meeting logged in HubSpot after the hit, by anyone, on the company or on anyone with an email at its domain (since Dec 7: calls logged only on a contact who sits on a duplicate company record used to be missed). Times are business time: 9am to 6pm Toronto, Monday to Friday (1 day = 9 hours). '+
     'Owned deals (missed, stalled, re-engage, live) are DMed to the rep at the hit; everything else is handed over only after TVL. '+
     'Booked = a new call booked after the hit reached us. A company that booked in the 3 days before, or within 2 hours after with no rep touch first, booked on the visit itself: it counts as inbound, not as an RTB lead or an RTB booking. '+
     'HubSpot flags are read as they are today (daily 7:40): MSPs later flagged not-MSP or permanently excluded leave the MSP count, companies HubSpot puts on the CST business line are not routable here, and "in the fishing queue" uses the JF RTB Fishing Queue rules (To Do, RTB active, standard or high intent). '+
@@ -684,7 +695,7 @@ function render(){
       (S.site==="all" ? 'CST site (cross-seeds) lists only the MSPs identified on cloudsecuretech.com pages (its non-MSPs are CST prospects), so its MSP share is 100% by definition and it has no JF visitors. ' : '')+
       'Only jumpfactor.net pages count as the JF site (12-04): hits the product logs on other websites are left out, and cloudsecuretech.com pages count as CST. Page groups and their rules live in Supabase rtb_page_groups. ' :
      'By landing page (12-07): visitors = people who started a visit on a cloudsecuretech.com page in that group (Google Analytics of the CST site, property 370771781; US + Canada, "Bots out" with the same bot rule as JF, "All visitors" any country). Companies = every company the product identified on the CST site, under the CST page group of the first page it hit in the period (rules in Supabase rtb_page_groups, site = cst). Key pages are the ones MSPs use: home, get listed, MSP profiles, leader pages, vendor pages and city pages; client landers (/lp/) are lead magnets run for CST clients, so their visitors are mostly small businesses. MSPs = companies the product scored MSP: these are the cross-seeds our engine routes to JF. ')+
-    'Data from Aug 17, updated every hour from 8am to 8pm ET.</p>';
+    'Data from Aug 17, updated every hour from 8am to 8pm ET.</p>');
 }
 // 12-07: the company domain opens its website in a new tab, for spot checks
 const site = d => d && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(d) ? '<a class="wf-site" href="https://'+h(d)+'" target="_blank" rel="noopener noreferrer"><b>'+h(d)+'</b></a>' : '<b>'+h(d||"")+'</b>';
@@ -804,6 +815,7 @@ $("wfBody").addEventListener("mousemove", trendHover);
 // charts are sized to their real width, so redraw when the RTB tab is opened (it may have rendered while hidden)
 const rtbTab = document.getElementById("tab-rtb"); if(rtbTab) rtbTab.addEventListener("click", ()=>setTimeout(()=>{ if(S.data) render(); }, 0));
 let rsz = null; window.addEventListener("resize", ()=>{ clearTimeout(rsz); rsz = setTimeout(()=>{ if(S.data && !$("wfSec").hidden) render(); }, 200); });
+$("wfBody").addEventListener("toggle", e=>{ const d = e.target; if(d.matches && d.matches("details.wf-sec")) S.secOpen[d.dataset.sec] = d.open; }, true);
 $("wfBody").addEventListener("mouseleave", ()=>trendHover({target:document.body}));
 $("wfSite").addEventListener("click", e=>{ const b = e.target.closest("button[data-s]"); if(!b) return;
   S.site = b.dataset.s; S.open = null;

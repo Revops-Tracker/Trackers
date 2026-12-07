@@ -195,11 +195,13 @@ function srcCohort(p){
     // 12-02: "all" = everything identified on the JF site + the MSPs identified on the CST site (CST-site non-MSPs are CST's prospects)
     if((S.site==="all" ? !(r.site==="jf" || (r.f & F.MSP)) : r.site!==S.site) || r.d < p.start || r.d > p.end) return;
     let c = by.get(r.dom);
-    if(!c){ c = {dom:r.dom, first:r.d, srcs:new Set(), f0:r.f, f:0, days:0, pg0:r.pg}; by.set(r.dom, c); }
+    // 12-07: CST-site rows carry a CST page group (201-212); outside the CST view they all sit under "CST site (cross-seeds)" (98)
+    const rpg = S.site!=="cst" && r.pg > 200 ? 98 : r.pg;
+    if(!c){ c = {dom:r.dom, first:r.d, srcs:new Set(), f0:r.f, f:0, days:0, pg0:rpg}; by.set(r.dom, c); }
     c.days++; c.f |= r.f; (c.sites = c.sites || new Set()).add(r.site); r.srcs.forEach(s=>c.srcs.add(s));
     // 12-04: page group = the first page of the company's first day in the period (a JF-site page wins over a CST one that day)
-    if(r.d < c.first){ c.first = r.d; c.f0 = r.f; c.pg0 = r.pg; }
-    else if(r.d===c.first && r.site==="jf" && c.pg0===98) c.pg0 = r.pg;
+    if(r.d < c.first){ c.first = r.d; c.f0 = r.f; c.pg0 = rpg; }
+    else if(r.d===c.first && r.site==="jf" && c.pg0===98) c.pg0 = rpg;
   });
   const all = [...by.values()];
   all.forEach(c=>{
@@ -344,7 +346,7 @@ function gaRange(from, to){
 /* ---------- 12-04: by landing page ---------- */
 // same path rule as Supabase rtb_page_path(): lower case, no scheme / jumpfactor host, no query, no trailing slash
 const pgPath = p => { p = String(p||"").toLowerCase().replace(/^(https?:\/\/)?[a-z0-9.-]*jumpfactor\.net/, "").replace(/[?#].*$/, "").replace(/\/+$/, ""); return p || "/"; };
-const pgOf = page => { const q = pgPath(page), g = S.data.PG.find(g=>g.rx && g.rx.test(q)); return g ? g.id : 99; };
+const pgOf = page => { const q = pgPath(page), g = S.data.PG.find(g=>g.site==="jf" && g.rx && g.rx.test(q)); return g ? g.id : 99; };
 // GA visitors per page group: Map(group id -> {s, u}); "loading" while the on-demand range is on its way; null = not available
 function pageVisitors(p, grp){
   const st = s2d(p.start), wk = S.view==="week" && st.getUTCDay()===1, mo = S.view==="month" && p.start.slice(8)==="01";
@@ -358,30 +360,34 @@ function pageVisitors(p, grp){
 }
 function pageTablesHtml(p, y){
   const D = S.data; if(!D.PG || !D.PG.length) return "";
+  const cst = S.site==="cst", other = cst ? 211 : 99;
   const by = new Map(D.PG.map(g=>[g.id, []]));
-  y.all.forEach(c=>{ (by.get(c.pg0) || by.get(99) || []).push(c); });
+  y.all.forEach(c=>{ (by.get(c.pg0) || by.get(other) || []).push(c); });
   // 12-04 PM: base = US + Canada visitors WITHOUT the bot filter: the bot filter drops people behind corporate cloud proxies,
   // the very visitors the product can name a company for, so companies could exceed "bots out" visitors on a page
-  const vN = pageVisitors(p, "na"), vH = pageVisitors(p, "nah"), vA = pageVisitors(p, "all"), wait = [vN, vH, vA].includes("loading");
+  // 12-07: no visitor counts for the CST site yet (its Google Analytics isn't connected), so the CST view shows companies only
+  const vN = cst ? null : pageVisitors(p, "na"), vH = cst ? null : pageVisitors(p, "nah"), vA = cst ? null : pageVisitors(p, "all"), wait = [vN, vH, vA].includes("loading");
   const vis = (m, id) => id===98 || !m || m==="loading" ? null : ((m.get(id)||{}).u || 0);
   const num = n => n==null ? (wait ? "…" : "–") : n.toLocaleString("en-US");
-  const groups = D.PG.filter(g=>g.id!==98 || S.site==="all");
+  const groups = cst ? D.PG.filter(g=>g.site==="cst") : D.PG.filter(g=>g.site==="jf" && (g.id!==98 || S.site==="all"));
+  const vc = (...a) => cst ? "" : a.join("");   // the visitor columns (JF / All views only)
   const table = (G, key, title) => {
     let tN = 0, tH = 0, tA = 0, tC = 0, tM = 0, tCv = 0;
     const tr = G.map(g=>{ const L = by.get(g.id) || [], M = L.filter(c=>c.msp).length, n1 = vis(vN, g.id), h1 = vis(vH, g.id), a1 = vis(vA, g.id);
       tC += L.length; tM += M; if(n1!=null){ tN += n1; tCv += L.length; } if(h1!=null) tH += h1; if(a1!=null) tA += a1;
       return '<tr><th scope="row"><button type="button" class="wf-pgbtn" data-step="'+key+g.id+'" aria-expanded="'+(S.open===key+g.id)+'"'+(L.length ? "" : " disabled")+'>'+h(g.name)+'</button>'+(g.note ? '<small>'+h(g.note)+'</small>' : '')+'</th>'+
-        '<td>'+num(n1)+'</td><td>'+num(h1)+'</td><td>'+num(a1)+'</td><td>'+L.length.toLocaleString("en-US")+'</td>'+
-        '<td>'+(n1 ? pct(L.length, n1) : "–")+'</td><td>'+M+'</td><td>'+pct(M, L.length)+'</td></tr>'; }).join("");
-    const tot = '<tr class="tot"><th scope="row">Total<small>visitors added up across the rows</small></th><td>'+num(wait ? null : tN)+'</td><td>'+num(wait ? null : tH)+'</td><td>'+num(wait ? null : tA)+'</td><td>'+tC.toLocaleString("en-US")+'</td>'+
-      '<td>'+(tN ? pct(tCv, tN) : "–")+'</td><td>'+tM+'</td><td>'+pct(tM, tC)+'</td></tr>';
+        vc('<td>'+num(n1)+'</td><td>'+num(h1)+'</td><td>'+num(a1)+'</td>')+'<td>'+L.length.toLocaleString("en-US")+'</td>'+
+        vc('<td>'+(n1 ? pct(L.length, n1) : "–")+'</td>')+'<td>'+M+'</td><td>'+pct(M, L.length)+'</td></tr>'; }).join("");
+    const tot = '<tr class="tot"><th scope="row">Total'+(cst ? '' : '<small>visitors added up across the rows</small>')+'</th>'+vc('<td>'+num(wait ? null : tN)+'</td><td>'+num(wait ? null : tH)+'</td><td>'+num(wait ? null : tA)+'</td>')+'<td>'+tC.toLocaleString("en-US")+'</td>'+
+      vc('<td>'+(tN ? pct(tCv, tN) : "–")+'</td>')+'<td>'+tM+'</td><td>'+pct(tM, tC)+'</td></tr>';
     const open = G.find(g=>S.open===key+g.id);
-    return '<h4 class="wf-h4">'+h(title)+'</h4><div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Landing page</th><th>Visitors <small>US + Canada</small></th><th>Bots out <small>of them</small></th><th>All visitors <small>any country</small></th>'+
-      '<th>Companies identified</th><th>Identified <small>per visitor</small></th><th>MSPs</th><th>MSP share <small>of companies</small></th></tr></thead><tbody>'+tr+tot+'</tbody></table></div>'+
+    return '<h4 class="wf-h4">'+h(title)+'</h4><div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Landing page</th>'+vc('<th>Visitors <small>US + Canada</small></th><th>Bots out <small>of them</small></th><th>All visitors <small>any country</small></th>')+
+      '<th>Companies identified</th>'+vc('<th>Identified <small>per visitor</small></th>')+'<th>MSPs</th><th>MSP share <small>of companies</small></th></tr></thead><tbody>'+tr+tot+'</tbody></table></div>'+
       (open ? '<div class="wf-card wf-panel">'+listSrcHtml(by.get(open.id))+'</div>' : "");
   };
-  return '<h3 class="wf-h3">By landing page: visitors, companies identified, MSPs</h3>'+
-    '<p class="wf-lede">Each company counts once, under the first page it hit in the '+UNIT()+'. Click a page to see its companies.</p>'+
+  return '<h3 class="wf-h3">By landing page: '+(cst ? 'CST site pages, companies identified, MSPs' : 'visitors, companies identified, MSPs')+'</h3>'+
+    '<p class="wf-lede">Each company counts once, under the first page it hit in the '+UNIT()+'. Click a page to see its companies.'+
+    (cst ? ' Visitor counts per CST page are not in: the Google Analytics of the CST site is not connected to this report yet.' : '')+'</p>'+
     table(groups.filter(g=>g.rel), "pgr", "Key pages with resolution rates")+
     table(groups, "pga", "All landing pages with resolution rates");
 }
@@ -605,7 +611,7 @@ function render(){
     '<h3 class="wf-h3">Inside our engine</h3><div class="wf-card"><ol class="wf-steps">'+steps.map(s=>stepRow(s)).join("")+'</ol></div>'+
     '<h3 class="wf-h3">Excluded, and why</h3><p class="wf-lede">Every company that stopped, under one named reason. Click a reason to see the companies.</p>'+
     '<div class="wf-card"><ol class="wf-steps">'+exRows.map(s=>stepRow(s)).join("")+'</ol></div>'+
-    (jf ? pageTablesHtml(p, y) : '')+
+    pageTablesHtml(p, y)+
     (jf && (S.view==="week" || S.view==="month" || S.view==="quarter") ? '<h3 class="wf-h3">Trend: is the drop-off shrinking?</h3>'+trendHtml() : '')+
     '<h3 class="wf-h3">By source: where each feed drops off before our engine</h3>'+
     '<div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Source</th><th>Companies identified</th><th>Visited before</th><th>Scored MSP</th><th>MSP: already a lead</th><th>MSP: no contact email</th><th>MSP: with email</th><th>MSPs that reached us</th></tr></thead><tbody>'+
@@ -629,7 +635,8 @@ function render(){
     (jf ? 'By landing page (12-04): visitors = people who started a visit on a page in that group (Google Analytics landing page, US + Canada; "Bots out" is the same with likely bots left out, "All visitors" any country). The base for identified per visitor is US + Canada before the bot filter: the bot filter also drops people whose company network runs through a cloud proxy, the very visitors the product can name a company for. Someone who lands on two pages of the same group in the period counts twice, so the rows add up to more than the unique total at the top, and blog / careers / jobs visitors show here even though the top total leaves them out. '+
       'Companies = every company the product identified, under the page group of the first page it hit in the period. Identified per visitor = companies / US + Canada visitors (a rough ratio: one company can be several people). MSP share = MSPs the product scored / companies. '+
       (S.site==="all" ? 'CST site (cross-seeds) lists only the MSPs identified on cloudsecuretech.com pages (its non-MSPs are CST prospects), so its MSP share is 100% by definition and it has no JF visitors. ' : '')+
-      'Only jumpfactor.net pages count as the JF site (12-04): hits the product logs on other websites are left out, and cloudsecuretech.com pages count as CST. Page groups and their rules live in Supabase rtb_page_groups. ' : '')+
+      'Only jumpfactor.net pages count as the JF site (12-04): hits the product logs on other websites are left out, and cloudsecuretech.com pages count as CST. Page groups and their rules live in Supabase rtb_page_groups. ' :
+     'By landing page (12-07): every company the product identified on the CST site, under the CST page group of the first page it hit in the period (rules in Supabase rtb_page_groups, site = cst). Key pages are the ones MSPs use: home, get listed, MSP profiles, leader pages, vendor pages and city pages; client landers (/lp/) are lead magnets run for CST clients, so their visitors are mostly small businesses. MSPs = companies the product scored MSP: these are the cross-seeds our engine routes to JF. ')+
     'Data from Aug 17, updated every hour from 8am to 8pm ET.</p>';
 }
 function listSrcHtml(list){
@@ -669,8 +676,9 @@ async function load(){
     const books = new Map(); (j.books||[]).forEach(([d, dom, at])=>{ (books.get(dom) || books.set(dom, []).get(dom)).push({d, t:Date.parse(at || (d+"T12:00:00-05:00"))}); });
     const src = (j.src||[]).map(([d, site, dom, s, f, pg])=>({d, site, dom, srcs:String(s||"").split(",").filter(Boolean), f:+f||0, pg:+pg||99}));
     // 12-04: landing-page groups + GA visitors per group for the stored weeks / months
-    const PG = (j.pg||[]).map(([id, ord, name, re, rel, note])=>{ let rx = null; try{ rx = re ? new RegExp(re, "i") : null; }catch(e){}
-      return {id:+id, ord:+ord, name, rel:!!rel, note:note||"", rx}; }).sort((a,b)=>a.ord-b.ord);
+    // 12-07: 7th element = site (jf | cst): the CST view has its own page groups (ids 201-212, rules on the cloudsecuretech.com path)
+    const PG = (j.pg||[]).map(([id, ord, name, re, rel, note, site])=>{ let rx = null; try{ rx = re ? new RegExp(re, "i") : null; }catch(e){}
+      return {id:+id, ord:+ord, name, rel:!!rel, note:note||"", rx, site:site||"jf"}; }).sort((a,b)=>a.ord-b.ord);
     const gapg = new Map(); (j.ga_pg||[]).forEach(([g, start, grp, pg, s, u])=>{ const k = g+"|"+start+"|"+grp;
       (gapg.get(k) || gapg.set(k, new Map()).get(k)).set(+pg, {s:+s||0, u:+u||0}); });
     const flags = new Map((j.flags||[]).map(([dom, b])=>[dom, +b||0]));

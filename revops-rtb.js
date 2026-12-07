@@ -4,7 +4,8 @@
    handed to a rep (owned deals: the rep is DMed at the hit; everything else: when TVL hands it to a BDR) ->
    worked (first call, outgoing email or meeting on the company after the hit) -> worked within 1 business day -> booked a call.
    Data: lb-auto GET /rtb = Supabase rtb_l10_payload() (same feed as the Sales L10 rows, n8n MG3H1WGmKz9AsL0X daily 7:45, and hourly 8am-8pm ET via the refresh chain aSaYa7GOzZvUmCO6 since 12-04).
-     hits  [date, domain, seg, cst, class, stage, routed, first hit time, first touch time, touch type, touched by]
+     hits  [date, domain, seg, cst, class, stage, routed, first hit time, first touch time, touch type, touched by, check reason]
+           check reason (12-07): non = vendor|public|enterprise|notit|scrub|cache, msp = second (decided by the second-opinion check), unclear = held|error|unclear
      down  [date, domain, t|c]     books [booking day, company domain]
      src   [date, site jf|cst, domain, sources, flags]  (11-24) every company the product team identified, before our engine
            (n8n hGVLl6MHWvYTqBd6 copies the product MariaDB daily 7:30). flags: 1 product scored MSP, 2 person email,
@@ -129,6 +130,10 @@ function periods(){
   return out;
 }
 
+/* 12-07: the MSP check clean-up note (CEO-facing, plain words). Shown on every period that ends on or after Nov 1. */
+const DEC7_FROM = "2026-11-01";
+const DEC7_NOTE = "Our MSP check had two problems. It let through companies we can’t sell to (software vendors that sell to MSPs, universities, a law firm), and it stopped real MSPs whenever it couldn’t read their website. On Dec 7 we fixed both and re-checked every hit back to Nov 1. 21 vendors and 2 universities came out. The 66 companies the check had stopped got an automatic second look at their website or a web search: 29 are MSPs, 31 are not, and 6 could not be told (placeholder or empty sites). No person reviews anything now; new hits get the same automatic second look. Click any step below to see the companies included and the reason for each one left out.";
+
 /* ---------- the cohort for one period ---------- */
 function cohort(p){
   const D = S.data, by = new Map();
@@ -138,7 +143,7 @@ function cohort(p){
     if(!c){ by.set(x.dom, {...x, first:x.d, segs:new Set([x.seg])}); return; }
     c.seg = Math.max(c.seg, x.seg); c.segs.add(x.seg); c.cst = c.cst && x.cst;
     if(x.resent && !c.resent) c.resent = x.resent;
-    if(x.cls==="msp" || (!c.cls && x.cls)) c.cls = x.cls;
+    if(x.cls==="msp" || (!c.cls && x.cls)){ c.cls = x.cls; c.ck = x.ck; c.sr = x.sr; }
     if(!c.stage && x.stage) c.stage = x.stage;
     if(!c.touch && x.touch){ c.touch = x.touch; c.ttype = x.ttype; c.tby = x.tby; }
   });
@@ -211,8 +216,8 @@ function srcCohort(p){
     c.email = !!(c.f & F.EMAIL);
     c.reached = !!(c.f & (F.JF|F.CS));
     // 12-03: missed at the time, re-sent to our engine later for a hit in this period (not counted as reached on time)
-    const rs = S.data.resend.get(c.dom);
-    c.late = !c.reached && rs && rs.landed && rs.orig >= p.start && rs.orig <= p.end ? rs.on : null;
+    const rs = (S.data.resend.get(c.dom) || []).find(r=>r.landed && r.orig >= p.start && r.orig <= p.end);
+    c.late = !c.reached && rs ? rs.on : null;
     c.branch = c.lead ? "lead" : c.email ? "email" : "noemail";
     c.ctry = (c.f & F.NA) ? "na" : (c.f & F.OTH) ? "other" : "";   // visitor country from the product hits (11-27)
     // 11-27 resolution: how well we know this company. person = the product named the visitor (person email);
@@ -478,25 +483,36 @@ function render(){
   const steps = [
     {k:"recv", l:(cstOnly ? "Cross-seeds received" : "Companies received by the engine")+(engLate ? " · incl. "+engLate+" re-sent" : ""), n:eng.length, list:eng, max:P2,
       sub:recvSub},
-    {k:"msp", l:"Workable MSPs (passed our check, not excluded or a client)", n:engMsp.length, of:eng.length, list:engMsp, max:P2,
-      sub:(eng.length-engMsp.length)+" not workable: "+[NW.non.length+" our check says not an MSP",
+    {k:"msp", l:"Workable MSPs (passed our check, not excluded or a client)", n:engMsp.length, of:eng.length, list:engMsp, max:P2, base:eng,
+      inTxt:"Companies our check confirmed are MSPs serving small and mid-sized businesses, not excluded and not already a client.",
+      outTxt:"Companies that reached our engine but are not MSPs we can sell to, grouped by the reason. Quotes are what our automatic check read on their website.",
+      sub:(eng.length-engMsp.length)+" not workable: "+[NW.non.length+" our check says not an MSP or not ICP"+(NW.non.filter(c=>c.ck==="vendor"||c.ck==="public").length ? " (incl. "+NW.non.filter(c=>c.ck==="vendor").length+" vendors, "+NW.non.filter(c=>c.ck==="public").length+" universities or government)" : ""),
         NW.flag.length ? NW.flag.length+" flagged not MSP in HubSpot" : "",
         NW.out.length ? NW.out.length+" MSPs we don't work (permanently excluded or a client)" : "",
         NW.unc.length ? NW.unc.length+" unclear or not classified" : ""].filter(Boolean).join(" · ")+
         (disagree.length ? ". "+disagree.length+" of them the product scored MSP: see Spot check below" : "")},
   ].concat([
-    {k:"act", l:"Routable to a rep", n:x.act.length, of:x.msp.length, list:x.act, max:P2,
+    {k:"act", l:"Routable to a rep", n:x.act.length, of:x.msp.length, list:x.act, max:P2, base:x.msp,
+      inTxt:"Workable MSPs that go to a rep: not booked already, not CST's, not a DQ'd deal.",
+      outTxt:"Workable MSPs that don't go to a rep, and why.",
       sub:(x.msp.length-x.act.length)+" MSPs not routed: each is named under Excluded, and why"},
-    {k:"handed", l:"Handed to a rep", n:x.handed.length, of:x.act.length, list:x.handed, max:P2,
+    {k:"handed", l:"Handed to a rep", n:x.handed.length, of:x.act.length, list:x.handed, max:P2, base:x.act,
+      inTxt:"The rep has been told, with contacts to call.", outTxt:"Routable MSPs the rep hasn't been handed yet, and where each one is stuck.", why:c=>handedTxt(c),
       sub:[x.waiting.length ? x.waiting.length+" in the fishing queue" : "none in the fishing queue",
            x.notq.length ? x.notq.length+" not queued (deal or booked call)" : "",
            x.noco.length ? x.noco.length+" with no HubSpot company" : "",
            x.prior.length ? x.prior.length+" verified before the hit" : "",
            x.stamp.length ? x.stamp.length+" never entered the fishing queue (Step 2 bug, Dec 1 to 3)" : ""].filter(Boolean).join(" · "),
       warn:x.waiting.length + x.noco.length + x.stamp.length},
-    {k:"worked", l:"Worked (call, email or meeting after the hit)", n:x.worked.length, of:x.act.length, list:x.worked, max:P2, sub:(x.act.length-x.worked.length)+" with no touch yet"},
-    {k:"fast", l:"Worked within 1 business day", n:x.fast.length, of:fastBase, list:x.fast, max:P2, sub:"of the "+fastBase+" whose first business day has passed"},
-    {k:"booked", l:"Booked a call after the hit (within 90 days)", n:x.booked.length, of:x.bookable.length, list:x.bookable, max:P2, sub:"of "+x.bookable.length+" not already a live deal, client, DQ or booked on the visit"},
+    {k:"worked", l:"Worked (call, email or meeting after the hit)", n:x.worked.length, of:x.act.length, list:x.worked, max:P2, base:x.act,
+      inTxt:"A rep called, emailed or met them after the hit.", outTxt:"Routable MSPs no rep has touched yet.",
+      why:c=>"No call, email or meeting yet"+(c.bizOpen!=null ? " ("+fmtBiz(c.bizOpen)+" open)" : ""), sub:(x.act.length-x.worked.length)+" with no touch yet"},
+    {k:"fast", l:"Worked within 1 business day", n:x.fast.length, of:fastBase, list:x.fast, max:P2, base:x.due,
+      inTxt:"First rep touch within 1 business day of the hit (9 to 6 ET, weekdays).", outTxt:"MSPs whose first business day has passed without a touch inside it.",
+      why:c=>c.touchMs ? "First touch took "+fmtBiz(c.biz) : "No touch yet", sub:"of the "+fastBase+" whose first business day has passed"},
+    {k:"booked", l:"Booked a call after the hit (within 90 days)", n:x.booked.length, of:x.bookable.length, list:x.booked, max:P2, base:x.bookable,
+      inTxt:"Booked a call within 90 days of the hit.", outTxt:"MSPs that could book but haven't yet.", why:c=>c.touchMs ? "Worked, no call booked yet" : "Not worked yet, no call booked",
+      sub:"of "+x.bookable.length+" not already a live deal, client, DQ or booked on the visit"},
   ]).filter(Boolean);
   const stepRow = s => {
     if(s.div) return '<li class="wf-div" aria-hidden="false">'+h(s.div)+'</li>';
@@ -506,7 +522,7 @@ function render(){
       '<span class="wf-l">'+h(s.l)+(s.sub?'<small class="'+(s.warn?"warn":"")+'">'+h(s.sub)+'</small>':'')+'</span>'+
       '<span class="wf-bar"><span style="width:'+w+'%"></span></span>'+
       '<span class="wf-n">'+(s.n==null?"–":Number(s.n).toLocaleString("en-US"))+(s.of!=null?'<small>'+pct(s.n, s.of)+'</small>':'')+'</span></button>'+
-      (S.open===s.k ? (s.src ? listSrcHtml(s.list) : listHtml(s.list, s.k)) : "")+'</li>';
+      (S.open===s.k ? (s.src ? listSrcHtml(s.list) : listHtml(s.list, s.k, s, s.why || exLabel)) : "")+'</li>';
   };
   /* ---------- 12-03: website -> companies -> MSPs -> reached us ---------- */
   const num = n => n==null ? "–" : typeof n==="number" ? n.toLocaleString("en-US") : h(n);
@@ -567,13 +583,22 @@ function render(){
     {k:"xstep1", l:"Had an email, dropped by Step 1", f:c=>c.why==="dropped by Step 1", sub:"Before Nov 24 Step 1 dropped some bridge posts. Fixed Nov 24."},
     {k:"xnone", l:"No reason recorded", f:c=>c.why==="no reason recorded", warn:true, sub:"Missed after the Nov 24 fixes, with nothing in the logs to say why. These need a look."},
   ].map(r=>({...r, L:missed.filter(r.f)}));
-  const exWhy = c => c.cls==="non" ? "xnon" : c.cls==="later" ? ((D.flags.get(c.dom) & HF.EXCL) ? "xperm" : "xflag") : c.cls==="client" ? "xclient"
-    : c.cls!=="msp" ? "xunclear" : c.selfBook ? "xself" : c.otherLine ? "xcst" : c.stage==="client" ? "xclient" : c.stage==="dq_deal" ? "xdq"
+  const NONK = {vendor:"xvendor", public:"xpublic", enterprise:"xent", notit:"xnotit"}, UNCK = {held:"xheld", error:"xerr", cannot:"xcannot"};
+  const exWhy = c => c.cls==="non" ? (NONK[c.ck] || "xnon") : c.cls==="later" ? ((D.flags.get(c.dom) & HF.EXCL) ? "xperm" : "xflag") : c.cls==="client" ? "xclient"
+    : c.cls!=="msp" ? (UNCK[c.ck] || "xunclear") : c.selfBook ? "xself" : c.otherLine ? "xcst" : c.stage==="client" ? "xclient" : c.stage==="dq_deal" ? "xdq"
     : c.stage==="cst_deal" ? "xcstdeal" : "xunchk";
   const actSet = new Set(x.act.map(c=>c.dom)), stopped = eng.filter(c=>!actSet.has(c.dom));
   const INSIDE = [
-    {k:"xnon", l:"Our check: not an MSP", sub:"The MSP scrubber in Step 2 said it isn't an MSP (end-buyer, vendor, ISP). Most are JF directory-page visitors, which post to our engine whatever the product scored."},
-    {k:"xunclear", l:"Our check: unclear", sub:"The scrubber couldn't decide or errored, so the hit wasn't routed."},
+    // 12-07: the reason our check gave, so "not an MSP" and "unclear" say what actually happened
+    {k:"xvendor", l:"Sells to MSPs (a vendor, not a customer)", sub:"Software, security or tool companies that sell to MSPs. Blocked automatically (known vendor list, or our second-opinion check read their website)."},
+    {k:"xpublic", l:"University or government", sub:"Not ICP: the MSPs we sell to serve small and mid-sized businesses. Blocked automatically."},
+    {k:"xent", l:"IT services for enterprise or government only", sub:"Not ICP: no small or mid-sized business clients. Decided automatically by our second-opinion check from their website."},
+    {k:"xnotit", l:"Not an IT services company", sub:"Decided automatically by our second-opinion check from their website (law firm, carrier, healthcare and so on)."},
+    {k:"xnon", l:"Our check: not an MSP", sub:"The MSP scrubber said it isn't an MSP (end-buyer, vendor, ISP). Most are JF directory-page visitors, which post to our engine whatever the product scored."},
+    {k:"xcannot", l:"Couldn't tell what the company does", sub:"Placeholder or empty website, and a web search found nothing clear. Not sent to reps; checked again automatically on their next visit."},
+    {k:"xheld", l:"MSP answer with no evidence (before Dec 7)", sub:"The stored answer said MSP but had never been checked. Since Dec 7 these get an automatic second opinion from the company's website instead of stopping."},
+    {k:"xerr", l:"Our check failed (timeout)", sub:"The scrubber timed out. Since Dec 7 a failed check gets the automatic second opinion instead of stopping."},
+    {k:"xunclear", l:"Our check couldn't decide", sub:"Since Dec 7 these get the automatic second opinion instead of stopping."},
     {k:"xflag", l:"Flagged not MSP in HubSpot after the hit", sub:"Someone marked the company not MSP later (HubSpot flags as of this morning)."},
     {k:"xperm", l:"Permanently excluded in HubSpot", sub:"Never contact."},
     {k:"xclient", l:"Already a client", sub:"Closed-won before the hit."},
@@ -583,6 +608,7 @@ function render(){
     {k:"xself", l:"Booked a call themselves on the visit", sub:"Booked in the 3 days before the hit reached us, or within 2 hours after with no rep touch first: an inbound booking, not an RTB lead."},
     {k:"xunchk", l:"HubSpot stage not checked yet", sub:"The hourly update hasn't looked the company up yet."},
   ].map(r=>({...r, L:stopped.filter(c=>exWhy(c)===r.k)}));
+  const exLabel = c => { const k = exWhy(c), r = INSIDE.find(r=>r.k===k); return r ? h(r.l) : "Not routed"; };
   const exRows = [
     {div:(cstOnly ? "Before reaching us" : "Before our engine")+" · "+missed.length+" of the "+y.msp.length+" MSPs never reached us"},
     ...BEFORE.filter(r=>r.L.length).map(r=>({k:r.k, l:r.l, n:r.L.length, of:y.msp.length, list:r.L, src:true, max:Math.max(1, y.msp.length), cls:"sub leak", sub:r.sub+srcOf(r.L), warn:r.warn})),
@@ -626,6 +652,8 @@ function render(){
     '<div class="wf-tiles">'+tiles.map(t=>'<div class="wf-tile"><div class="wf-tn '+(t.tone||"")+'">'+h(t.n)+'</div><div class="wf-tl">'+h(t.l)+'</div><div class="wf-ts">'+h(t.s)+'</div></div>').join("")+'</div>'+
     (true ? (p.end < FIX_DAY ? '<div class="wf-mark before"><b>Before the Nov 24 fixes.</b> Repeat visitors, company-only hits and direct bridge posts were not reaching our engine in this period.</div>'
       : '<div class="wf-mark"><b>'+(p.start <= FIX_DAY ? "Fixes went live Nov 24, in this period." : "After the Nov 24 fixes.")+'</b> Repeat visitors, company-only MSP hits and bridge posts now reach our engine; emails count as touches.</div>') : '')+
+    // 12-07 (Vianney: make it clear for the CEO what happened): the MSP check clean-up, shown on every period it changed
+    (p.end >= DEC7_FROM ? '<div class="wf-mark"><b>Dec 7: MSP check cleaned up.</b> '+h(DEC7_NOTE)+'</div>' : '')+
     '<h3 class="wf-h3">From the website to our engine</h3>'+flowHtml+knowHtml+
     '<h3 class="wf-h3">Inside our engine</h3><div class="wf-card"><ol class="wf-steps">'+steps.map(s=>stepRow(s)).join("")+'</ol></div>'+
     '<h3 class="wf-h3">Excluded, and why</h3><p class="wf-lede">Every company that stopped, under one named reason. Click a reason to see the companies.</p>'+
@@ -670,16 +698,45 @@ function listSrcHtml(list){
       '<td>'+(c.reached?"Yes":c.late?'<span class="tag-resent">Re-sent '+lbl(c.late)+'</span>':(c.msp?'<span class="warn">No: '+h(c.why||"no reason recorded")+'</span>':"not sent (not MSP)"))+'</td></tr>').join("")+
     '</tbody></table>'+(L.length > CAP ? '<p class="wf-none">Showing the latest '+CAP+' of '+L.length.toLocaleString("en-US")+'.</p>' : '')+'</div>';
 }
-function listHtml(list, k){
-  if(!list || !list.length) return '<div class="wf-list"><p class="wf-none">None</p></div>';
-  const L = list.slice().sort((a,b)=>a.first<b.first?1:-1);
-  return '<div class="wf-list"><table class="wf-tbl small"><thead><tr><th>Company</th><th>Hit</th><th>Product scored</th><th>HubSpot / our check</th><th>Handed</th><th>First touch</th>'+(k==="booked"?"<th>Booked</th>":"")+'</tr></thead><tbody>'+
+// 12-07 (Vianney: "this doesn't fit in the thing" / "toggle included/excluded ... see why some were excluded" / "someone who
+// doesn't know how this works technically can go in here and understand exactly what is going on"): three plain-English
+// columns that fit the card (fixed layout, text wraps), and on steps that drop companies an Included / Not included toggle
+// with the reason for each company that dropped out.
+const cap = t => t ? t.charAt(0).toUpperCase()+t.slice(1) : t;
+const handedTxt = c => c.selfBook ? "Booked a call themselves on the visit" : c.otherLine ? "CST company: CST's to work" : c.how==="dm" ? "Sent straight to the rep (DM at the hit)"
+  : c.how==="tvl" ? (c.tvl ? "Contacts verified (TVL) "+lbl(c.tvl)+", handed to the rep"
+    : (c.tvlState==="queue" || c.tvlState==="noco" || c.tvlState==="unk" || c.tvlState==="stamp" ? '<span class="warn">'+h(cap(TVL_STATE[c.tvlState]))+'</span>' : h(cap(TVL_STATE[c.tvlState]||"Waiting for contacts"))))
+  : "Not routed";
+const touchTxt = c => c.touchMs ? h(c.ttype.charAt(0).toUpperCase()+c.ttype.slice(1))+" by "+h(c.tby||"?")+'<small class="blk">'+fmtBiz(c.biz)+" after the hit</small>"
+  : (c.cls==="msp" && c.how!=="out" ? '<span class="warn">None yet</span>'+(c.bizOpen!=null ? '<small class="blk">'+fmtBiz(c.bizOpen)+" open</small>" : "") : "–");
+const coCell = c => site(c.dom)+'<small class="blk">Hit '+lbl(c.first)+(c.prod==="msp" ? " · product: MSP" : c.prod==="non" ? " · product: not MSP" : "")+'</small>'+
+  (c.resent ? '<span class="tag-resent" title="Missed at the time, re-sent to our engine on '+lbl(c.resent)+'. The rep clock starts at the re-send.">re-sent '+lbl(c.resent)+'</span>' : "");
+function listHtml(list, k, st, why){
+  st = st || {};
+  const out = st.base ? (()=>{ const inS = new Set(list.map(c=>c.dom)); return st.base.filter(c=>!inS.has(c.dom)); })() : null;
+  const side = out && S.side==="out" ? "out" : "in";
+  const tog = out ? '<div class="wf-side" role="group" aria-label="Show companies">'+
+    '<button type="button" data-side="in" aria-pressed="'+(side==="in")+'">Included <b>'+list.length+'</b></button>'+
+    '<button type="button" data-side="out" aria-pressed="'+(side==="out")+'"'+(out.length ? "" : " disabled")+'>Not included <b>'+out.length+'</b></button></div>'+
+    '<p class="wf-sidetxt">'+h(side==="in" ? (st.inTxt||"") : (st.outTxt||""))+'</p>' : "";
+  const L0 = side==="out" ? out : list;
+  if(!L0.length) return '<div class="wf-list">'+tog+'<p class="wf-none">None</p></div>';
+  const cg = (a)=>'<colgroup>'+a.map(w=>'<col style="width:'+w+'%">').join("")+'</colgroup>';
+  if(side==="out"){
+    // group by reason, biggest first, with a one-line count per reason on top
+    const R = new Map(); L0.forEach(c=>{ const r = why(c); (R.get(r) || R.set(r, []).get(r)).push(c); });
+    const G = [...R.entries()].sort((a,b)=>b[1].length-a[1].length);
+    return '<div class="wf-list">'+tog+'<p class="wf-why">'+G.map(([r, A])=>'<span><b>'+A.length+'</b> '+r+'</span>').join("")+'</p>'+
+      '<table class="wf-tbl small fit">'+cg([34, 66])+'<thead><tr><th>Company</th><th>Why it isn\'t in this step</th></tr></thead><tbody>'+
+      G.map(([r, A])=>A.sort((a,b)=>a.first<b.first?1:-1).map(c=>'<tr><td>'+coCell(c)+'</td><td>'+r+(c.sr ? '<small class="blk">“'+h(c.sr)+'”</small>' : "")+'</td></tr>').join("")).join("")+
+      '</tbody></table></div>';
+  }
+  const L = L0.slice().sort((a,b)=>a.first<b.first?1:-1), bk = k==="booked";
+  return '<div class="wf-list">'+tog+'<table class="wf-tbl small fit">'+cg(bk ? [30, 34, 24, 12] : [32, 40, 28])+'<thead><tr><th>Company</th><th>Where it stands</th><th>First rep touch</th>'+(bk?"<th>Booked</th>":"")+'</tr></thead><tbody>'+
     L.map(c=>{ const b = BK[c.stage||""] || BK[""];
-      const handed = c.cls!=="msp" ? "–" : c.selfBook ? "booked a call themselves on the visit" : c.otherLine ? "CST company" : c.how==="dm" ? "DM at the hit" : c.how==="tvl" ? (c.tvl ? "TVL "+lbl(c.tvl)
-        : (c.tvlState==="queue" || c.tvlState==="noco" || c.tvlState==="unk" || c.tvlState==="stamp" ? '<span class="warn">'+h(TVL_STATE[c.tvlState])+'</span>' : h(TVL_STATE[c.tvlState]||""))) : "not routed";
-      const t = c.touchMs ? h(c.ttype)+" by "+h(c.tby||"?")+" · "+fmtBiz(c.biz) : (c.cls==="msp" && c.how!=="out" ? '<span class="warn">none yet'+(c.bizOpen!=null?" ("+fmtBiz(c.bizOpen)+" open)":"")+'</span>' : "–");
-      return '<tr><td>'+site(c.dom)+'</td><td>'+lbl(c.first)+(c.resent?' <span class="tag-resent" title="Missed at the time, re-sent to our engine on '+lbl(c.resent)+'. The rep clock starts at the re-send.">re-sent '+lbl(c.resent)+'</span>':'')+'</td><td>'+(c.prod==="msp"?"MSP":c.prod==="non"?"not MSP":c.prod==="unseen"?"not seen":"–")+'</td><td>'+(c.cls==="msp"?h(b.label):c.cls==="later"?"flagged not MSP later":c.cls==="non"?"our check: not MSP":c.cls==="client"?"client":c.cls==="unclear"?"our check: unclear":h(c.cls||"not classified"))+'</td><td>'+handed+'</td><td>'+t+'</td>'+
-        (k==="booked"?'<td>'+(c.booked?"Yes":"–")+'</td>':"")+'</tr>'; }).join("")+'</tbody></table></div>';
+      const where = c.cls!=="msp" ? (why ? why(c) : "Not an MSP we work")+(c.sr ? '<small class="blk">“'+h(c.sr)+'”</small>' : "")
+        : handedTxt(c)+'<small class="blk">HubSpot on the hit day: '+h(b.label)+'</small>';
+      return '<tr><td>'+coCell(c)+'</td><td>'+where+'</td><td>'+touchTxt(c)+'</td>'+(bk?'<td>'+(c.booked?"Yes":"–")+'</td>':"")+'</tr>'; }).join("")+'</tbody></table></div>';
 }
 
 /* ---------- load + events ---------- */
@@ -691,7 +748,7 @@ async function load(){
     if(!r.ok || j.ok===false) throw new Error(j.error || "Request failed ("+r.status+")");
     const ga = {d:[], agg:new Map()};
     (j.ga||[]).forEach(([g, start, grp, s, u])=>{ if(g==="d") ga.d.push({start, grp, s, u}); else ga.agg.set(g+"|"+start+"|"+grp, {s, u}); });
-    const hits = (j.hits||[]).map(([d, dom, seg, cst, cls, stage, routed, at, touch, ttype, tby])=>({d, dom, seg, cst, cls, stage, routed, at, touch, ttype, tby}));
+    const hits = (j.hits||[]).map(([d, dom, seg, cst, cls, stage, routed, at, touch, ttype, tby, ck, sr])=>({d, dom, seg, cst, cls, stage, routed, at, touch, ttype, tby, ck:ck||"", sr:sr||""}));
     const down = new Map(); (j.down||[]).forEach(([d, dom, k])=>{ const x = down.get(dom) || {t:[], c:[]}; x[k].push(d); down.set(dom, x); });
     // books: [day, domain, booked_at] (booked_at since 11-25; older payloads fall back to noon that day)
     const books = new Map(); (j.books||[]).forEach(([d, dom, at])=>{ (books.get(dom) || books.set(dom, []).get(dom)).push({d, t:Date.parse(at || (d+"T12:00:00-05:00"))}); });
@@ -705,9 +762,11 @@ async function load(){
     const flags = new Map((j.flags||[]).map(([dom, b])=>[dom, +b||0]));
     // 12-03: re-sent hits go back to their original hit day, tagged with the re-send day (only the hit inside the re-send
     // window; a real visit the same day stays where it is)
-    const resend = new Map((j.resend||[]).map(([on, dom, orig, site, from, to])=>[dom, {on, orig, site, from:Date.parse(from), to:Date.parse(to)}]));
-    hits.forEach(x=>{ const r = resend.get(x.dom.replace(/^www\./, "")), t = Date.parse(x.at);
-      if(r && x.d===r.on && t >= r.from && t <= r.to){ x.d = r.orig; x.resent = r.on; r.landed = true; } });
+    // 12-07: a company can be re-sent more than once (Dec 3 bridge re-send, Dec 7 MSP-check re-send), so keep a list per domain
+    const resend = new Map(); (j.resend||[]).forEach(([on, dom, orig, site, from, to, batch])=>{
+      (resend.get(dom) || resend.set(dom, []).get(dom)).push({on, orig, site, batch, from:Date.parse(from), to:Date.parse(to)}); });
+    hits.forEach(x=>{ const t = Date.parse(x.at), r = (resend.get(x.dom.replace(/^www\./, "")) || []).find(r=>x.d===r.on && t >= r.from && t <= r.to);
+      if(r){ x.d = r.orig; x.resent = r.on; r.landed = true; } });
     hits.sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);
     S.data = {ga, hits, down, books, src, flags, resend, PG, gapg};
     S.refreshedAt = j.refreshed_at || null;
@@ -763,8 +822,10 @@ $("wfCustom").addEventListener("submit", e=>{ e.preventDefault();
   S.custom = {from:f, to:t}; S.idx = 0; S.open = null; render(); });
 $("wfPrev").addEventListener("click", ()=>{ S.idx++; S.open = null; render(); });
 $("wfNext").addEventListener("click", ()=>{ S.idx--; S.open = null; render(); });
-$("wfBody").addEventListener("click", e=>{ const b = e.target.closest("button[data-step]"); if(!b || b.disabled) return;
-  S.open = S.open===b.dataset.step ? null : b.dataset.step; render(); });
+$("wfBody").addEventListener("click", e=>{
+  const sd = e.target.closest("button[data-side]"); if(sd){ if(!sd.disabled){ S.side = sd.dataset.side; render(); } return; }
+  const b = e.target.closest("button[data-step]"); if(!b || b.disabled) return;
+  S.open = S.open===b.dataset.step ? null : b.dataset.step; S.side = "in"; render(); });
 // last week is the default view: this week is usually too fresh to read
 S.idx = 1;
 load();

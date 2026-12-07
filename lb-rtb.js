@@ -25,9 +25,11 @@ async function loadRtb(){
   (r.ga||[]).forEach(([g, start, grp, s, u])=>{ if(g==="d") ga.d.push({start, grp, s, u}); else ga[g].set(start+"|"+grp, {s, u}); });
   const hits = (r.hits||[]).map(([d, dom, seg, cst, cls, stage, routed, at])=>({d, dom, seg, cst, cls, stage, routed, at}));
   // 12-03: re-sent hits back to their original day (only the hit inside the re-send window; a real visit that day stays)
-  const resend = new Map((r.resend||[]).map(([on, dom, orig, site, from, to])=>[dom, {on, orig, from:Date.parse(from), to:Date.parse(to)}]));
-  hits.forEach(h=>{ const x = resend.get(String(h.dom).replace(/^www\./, "")), t = Date.parse(h.at);
-    if(x && h.d===x.on && t >= x.from && t <= x.to){ h.d = x.orig; h.resent = x.on; } });
+  // 12-07: a company can be re-sent more than once (Dec 3 bridge, Dec 7 MSP check), so keep a list per domain
+  const resend = new Map(); (r.resend||[]).forEach(([on, dom, orig, site, from, to])=>{
+    (resend.get(dom) || resend.set(dom, []).get(dom)).push({on, orig, from:Date.parse(from), to:Date.parse(to)}); });
+  hits.forEach(h=>{ const t = Date.parse(h.at), x = (resend.get(String(h.dom).replace(/^www\./, "")) || []).find(x=>h.d===x.on && t >= x.from && t <= x.to);
+    if(x){ h.d = x.orig; h.resent = x.on; } });
   const down = new Map();
   (r.down||[]).forEach(([d, dom, k])=>{ const x = down.get(dom) || {t:[], c:[]}; x[k].push(d); down.set(dom, x); });
   // new books per company domain (deal attrs carry the company domain), for hit -> booked

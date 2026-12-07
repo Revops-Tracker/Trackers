@@ -339,6 +339,17 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
 :is(#wfSec,#cstSec) .wf-tbl tbody th small{display:block;margin:2px 0 0}
 :is(#wfSec,#cstSec) .wf-tbl.small{font-size:13px}
 :is(#wfSec,#cstSec) .wf-tbl.small th,:is(#wfSec,#cstSec) .wf-tbl.small td{text-align:left}
+/* 12-07 step lists: fit the card (fixed columns, text wraps) + Included / Not included toggle */
+:is(#wfSec,#cstSec) .wf-tbl.fit{table-layout:fixed}
+:is(#wfSec,#cstSec) .wf-tbl.fit td,:is(#wfSec,#cstSec) .wf-tbl.fit th{overflow-wrap:anywhere;padding:8px 10px}
+:is(#wfSec,#cstSec) .wf-tbl small.blk{display:block;margin:2px 0 0}
+:is(#wfSec,#cstSec) .wf-side{display:inline-flex;gap:0;margin:2px 0 6px;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+:is(#wfSec,#cstSec) .wf-side button{font:inherit;font-size:13px;padding:6px 14px;border:0;background:var(--panel);color:var(--ink);cursor:pointer}
+:is(#wfSec,#cstSec) .wf-side button+button{border-left:1px solid var(--line)}
+:is(#wfSec,#cstSec) .wf-side button[aria-pressed="true"]{background:var(--fill);color:var(--panel)}
+:is(#wfSec,#cstSec) .wf-side button:disabled{opacity:.5;cursor:default}
+:is(#wfSec,#cstSec) .wf-sidetxt{margin:0 0 8px;font-size:13px;color:var(--muted)}
+:is(#wfSec,#cstSec) .wf-why{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0 0 8px;font-size:13px}
 :is(#wfSec,#cstSec) .wf-foot{color:var(--muted);font-size:13px;line-height:1.45;margin:12px 0 0}
 :is(#wfSec,#cstSec) .wf-empty{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px;text-align:center;color:var(--muted)}
 :is(#wfSec,#cstSec) .wf-empty b{display:block;color:var(--ink)}

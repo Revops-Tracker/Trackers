@@ -419,6 +419,14 @@ function render(){
   const engDoms = new Set(eng.map(c=>c.dom)), inEng = y.reached.filter(c=>engDoms.has(c.dom)).length;
   const viaOther = y.reached.length - inEng;   // reached us, but through the other site's engine (cross-seeds)
   const engLate = eng.filter(c=>c.resent).length;   // 12-03: missed at the time, re-sent later (counted back on the hit day)
+  // 12-07 (Vianney: "all of them should actually be MSPs, but if they are removed for other reasons that's OK"): what the
+  // product said about each company our engine received, and why each one is not workable, so the two can be spot-checked
+  eng.forEach(c=>{ c.prod = prodMsp.has(c.dom) ? "msp" : prodAll.has(c.dom) ? "non" : "unseen"; });
+  const isFlag = c => c.cls==="later" && !(S.data.flags.get(c.dom) & HF.EXCL);
+  const NW = { non:eng.filter(c=>c.cls==="non"), flag:eng.filter(isFlag),
+    out:eng.filter(c=>(c.cls==="later" && !isFlag(c)) || c.cls==="client"),
+    unc:eng.filter(c=>c.cls!=="msp" && c.cls!=="non" && c.cls!=="later" && c.cls!=="client") };
+  const uncSet = new Set(NW.unc), disagree = eng.filter(c=>c.prod==="msp" && (c.cls==="non" || isFlag(c) || uncSet.has(c)));
   const mspOffDay = fromMsp - inEng - eng.filter(c=>c.resent && prodMsp.has(c.dom)).length;   // product MSPs received on a different day
   const recvSub = [inEng+" of the "+y.reached.length+" MSPs above"+(viaOther > 0 ? " ("+viaOther+" reached us through "+(cstOnly ? "a JF-site hit" : "a CST-site hit")+" instead)" : ""),
     engLate ? "+ "+engLate+" re-sent later ("+resentOn(eng)+"): missed at the time, counted back on their hit day" : "",
@@ -470,8 +478,12 @@ function render(){
   const steps = [
     {k:"recv", l:(cstOnly ? "Cross-seeds received" : "Companies received by the engine")+(engLate ? " · incl. "+engLate+" re-sent" : ""), n:eng.length, list:eng, max:P2,
       sub:recvSub},
-    {k:"msp", l:"Confirmed MSP by our check", n:engMsp.length, of:eng.length, list:engMsp, max:P2,
-      sub:(eng.length-engMsp.length)+" not confirmed: each is named under Excluded, and why"},
+    {k:"msp", l:"Workable MSPs (passed our check, not excluded or a client)", n:engMsp.length, of:eng.length, list:engMsp, max:P2,
+      sub:(eng.length-engMsp.length)+" not workable: "+[NW.non.length+" our check says not an MSP",
+        NW.flag.length ? NW.flag.length+" flagged not MSP in HubSpot" : "",
+        NW.out.length ? NW.out.length+" MSPs we don't work (permanently excluded or a client)" : "",
+        NW.unc.length ? NW.unc.length+" unclear or not classified" : ""].filter(Boolean).join(" · ")+
+        (disagree.length ? ". "+disagree.length+" of them the product scored MSP: see Spot check below" : "")},
   ].concat([
     {k:"act", l:"Routable to a rep", n:x.act.length, of:x.msp.length, list:x.act, max:P2,
       sub:(x.msp.length-x.act.length)+" MSPs not routed: each is named under Excluded, and why"},
@@ -580,6 +592,10 @@ function render(){
     {div:"Inside our engine · "+stopped.length+" of the "+eng.length+" companies received weren't handed to a rep"},
     ...INSIDE.filter(r=>r.L.length).map(r=>({k:r.k, l:r.l, n:r.L.length, of:eng.length, list:r.L, max:Math.max(1, eng.length), cls:"sub", sub:r.sub})),
     !stopped.length ? {k:"xin0", l:"None: every company received was routed", n:0, noList:true, cls:"sub info", max:1} : null,
+    {div:"Spot check · the product scored MSP, our side said otherwise"},
+    disagree.length ? {k:"xdis", l:"Product: MSP · our side: not an MSP, unclear or not classified", n:disagree.length, of:eng.length, list:disagree, max:Math.max(1, eng.length), cls:"sub", warn:true,
+      sub:"These should all be MSPs. Open each website to check: if it is an MSP, our scrubber or the HubSpot flag is wrong. Excluded and client MSPs are left out (removed for other reasons, which is fine)."}
+      : {k:"xdis0", l:"None: our side agreed with every MSP the product scored", n:0, noList:true, cls:"sub info", max:1},
   ].filter(Boolean);
   // by source: where each feed falls off before our engine
   const srcKeys = Object.keys(bySrc).sort();
@@ -642,12 +658,14 @@ function render(){
      'By landing page (12-07): visitors = people who started a visit on a cloudsecuretech.com page in that group (Google Analytics of the CST site, property 370771781; US + Canada, "Bots out" with the same bot rule as JF, "All visitors" any country). Companies = every company the product identified on the CST site, under the CST page group of the first page it hit in the period (rules in Supabase rtb_page_groups, site = cst). Key pages are the ones MSPs use: home, get listed, MSP profiles, leader pages, vendor pages and city pages; client landers (/lp/) are lead magnets run for CST clients, so their visitors are mostly small businesses. MSPs = companies the product scored MSP: these are the cross-seeds our engine routes to JF. ')+
     'Data from Aug 17, updated every hour from 8am to 8pm ET.</p>';
 }
+// 12-07: the company domain opens its website in a new tab, for spot checks
+const site = d => d && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(d) ? '<a class="wf-site" href="https://'+h(d)+'" target="_blank" rel="noopener noreferrer"><b>'+h(d)+'</b></a>' : '<b>'+h(d||"")+'</b>';
 function listSrcHtml(list){
   if(!list || !list.length) return '<div class="wf-list"><p class="wf-none">None</p></div>';
   const L = list.slice().sort((a,b)=>a.first<b.first?1:a.first>b.first?-1:a.dom<b.dom?-1:1), CAP = 400;
   const yes = (v, bad) => v ? (bad ? '<span class="warn">Yes</span>' : "Yes") : "–";
   return '<div class="wf-list"><table class="wf-tbl small"><thead><tr><th>Company</th><th>First hit</th><th>Sources</th><th>MSP</th><th>Visited before</th><th>Already a lead</th><th>Contact email</th><th>Reached us</th></tr></thead><tbody>'+
-    L.slice(0, CAP).map(c=>'<tr><td><b>'+h(c.dom)+'</b></td><td>'+lbl(c.first)+(c.days>1?' <small>+'+(c.days-1)+' days</small>':'')+'</td><td>'+h([...c.srcs].map(s=>s.replace(/^SRC-/,"")).join(", ")||"–")+'</td>'+
+    L.slice(0, CAP).map(c=>'<tr><td>'+site(c.dom)+'</td><td>'+lbl(c.first)+(c.days>1?' <small>+'+(c.days-1)+' days</small>':'')+'</td><td>'+h([...c.srcs].map(s=>s.replace(/^SRC-/,"")).join(", ")||"–")+'</td>'+
       '<td>'+(c.msp?"Yes":"–")+'</td><td>'+yes(c.seen)+'</td><td>'+yes(c.lead && c.msp, true)+'</td><td>'+yes(c.email)+'</td>'+
       '<td>'+(c.reached?"Yes":c.late?'<span class="tag-resent">Re-sent '+lbl(c.late)+'</span>':(c.msp?'<span class="warn">No: '+h(c.why||"no reason recorded")+'</span>':"not sent (not MSP)"))+'</td></tr>').join("")+
     '</tbody></table>'+(L.length > CAP ? '<p class="wf-none">Showing the latest '+CAP+' of '+L.length.toLocaleString("en-US")+'.</p>' : '')+'</div>';
@@ -655,12 +673,12 @@ function listSrcHtml(list){
 function listHtml(list, k){
   if(!list || !list.length) return '<div class="wf-list"><p class="wf-none">None</p></div>';
   const L = list.slice().sort((a,b)=>a.first<b.first?1:-1);
-  return '<div class="wf-list"><table class="wf-tbl small"><thead><tr><th>Company</th><th>Hit</th><th>HubSpot</th><th>Handed</th><th>First touch</th>'+(k==="booked"?"<th>Booked</th>":"")+'</tr></thead><tbody>'+
+  return '<div class="wf-list"><table class="wf-tbl small"><thead><tr><th>Company</th><th>Hit</th><th>Product scored</th><th>HubSpot / our check</th><th>Handed</th><th>First touch</th>'+(k==="booked"?"<th>Booked</th>":"")+'</tr></thead><tbody>'+
     L.map(c=>{ const b = BK[c.stage||""] || BK[""];
       const handed = c.cls!=="msp" ? "–" : c.selfBook ? "booked a call themselves on the visit" : c.otherLine ? "CST company" : c.how==="dm" ? "DM at the hit" : c.how==="tvl" ? (c.tvl ? "TVL "+lbl(c.tvl)
         : (c.tvlState==="queue" || c.tvlState==="noco" || c.tvlState==="unk" || c.tvlState==="stamp" ? '<span class="warn">'+h(TVL_STATE[c.tvlState])+'</span>' : h(TVL_STATE[c.tvlState]||""))) : "not routed";
       const t = c.touchMs ? h(c.ttype)+" by "+h(c.tby||"?")+" · "+fmtBiz(c.biz) : (c.cls==="msp" && c.how!=="out" ? '<span class="warn">none yet'+(c.bizOpen!=null?" ("+fmtBiz(c.bizOpen)+" open)":"")+'</span>' : "–");
-      return '<tr><td><b>'+h(c.dom)+'</b></td><td>'+lbl(c.first)+(c.resent?' <span class="tag-resent" title="Missed at the time, re-sent to our engine on '+lbl(c.resent)+'. The rep clock starts at the re-send.">re-sent '+lbl(c.resent)+'</span>':'')+'</td><td>'+(c.cls==="msp"?h(b.label):c.cls==="later"?"flagged not MSP later":c.cls==="non"?"our check: not MSP":c.cls==="client"?"client":c.cls==="unclear"?"our check: unclear":h(c.cls||"not classified"))+'</td><td>'+handed+'</td><td>'+t+'</td>'+
+      return '<tr><td>'+site(c.dom)+'</td><td>'+lbl(c.first)+(c.resent?' <span class="tag-resent" title="Missed at the time, re-sent to our engine on '+lbl(c.resent)+'. The rep clock starts at the re-send.">re-sent '+lbl(c.resent)+'</span>':'')+'</td><td>'+(c.prod==="msp"?"MSP":c.prod==="non"?"not MSP":c.prod==="unseen"?"not seen":"–")+'</td><td>'+(c.cls==="msp"?h(b.label):c.cls==="later"?"flagged not MSP later":c.cls==="non"?"our check: not MSP":c.cls==="client"?"client":c.cls==="unclear"?"our check: unclear":h(c.cls||"not classified"))+'</td><td>'+handed+'</td><td>'+t+'</td>'+
         (k==="booked"?'<td>'+(c.booked?"Yes":"–")+'</td>':"")+'</tr>'; }).join("")+'</tbody></table></div>';
 }
 

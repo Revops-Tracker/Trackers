@@ -4,7 +4,7 @@
    handed to a rep (owned deals: the rep is DMed at the hit; everything else: when TVL hands it to a BDR) ->
    worked (first call, outgoing email or meeting on the company after the hit) -> worked within 1 business day -> booked a call.
    Data: lb-auto GET /rtb = Supabase rtb_l10_payload() (same feed as the Sales L10 rows, n8n MG3H1WGmKz9AsL0X daily 7:45, and hourly 8am-8pm ET via the refresh chain aSaYa7GOzZvUmCO6 since 12-04).
-     hits  [date, domain, seg, cst, class, stage, routed, first hit time, first touch time, touch type, touched by, check reason, second-opinion reason, assigned BDR HubSpot id (12-08, rtb_hit_stage.bdr_id, set by Step 2 since Dec 1)]
+     hits  [date, domain, seg, cst, class, stage, routed, first hit time, first touch time, touch type, touched by, check reason, second-opinion reason, assigned BDR HubSpot id (12-08, rtb_hit_stage.bdr_id, set by Step 2 since Dec 1), HubSpot company id (12-08, rtb_hit_stage.company_id: the name links to the record)]
            check reason (12-07): non = vendor|public|enterprise|notit|scrub|cache, msp = second (decided by the second-opinion check), unclear = held|error|unclear
      down  [date, domain, t|c]     books [booking day, company domain]
      src   [date, site jf|cst, domain, sources, flags]  (11-24) every company the product team identified, before our engine
@@ -147,6 +147,7 @@ function cohort(p){
     if(!c.stage && x.stage) c.stage = x.stage;
     if(!c.touch && x.touch){ c.touch = x.touch; c.ttype = x.ttype; c.tby = x.tby; }
     if(!c.bdr && x.bdr) c.bdr = x.bdr;
+    if(!c.cid && x.cid) c.cid = x.cid;   // 12-08: HubSpot company id (rtb_hit_stage.company_id) so the name opens the record
   });
   // 11-27: a company with any JF hit in the period counts for JF, even if it also hit the CST engine that period
   // (before, the highest segment won, so a JF hit with no page + a CST hit was counted as CST only: 5 in October).
@@ -788,7 +789,9 @@ const handedTxt = c => c.selfBook ? "Booked a call themselves on the visit" : c.
   : "Not routed";
 const touchTxt = c => c.touchMs ? h(c.ttype.charAt(0).toUpperCase()+c.ttype.slice(1))+" by "+h(c.tby||"?")+'<small class="blk">'+fmtBiz(c.biz)+" after the hit</small>"
   : (c.cls==="msp" && c.how!=="out" ? '<span class="warn">None yet</span>'+(c.bizOpen!=null ? '<small class="blk">'+fmtBiz(c.bizOpen)+" open</small>" : "") : "–");
-const coCell = c => site(c.dom)+'<small class="blk">Hit '+lbl(c.first)+(c.prod==="msp" ? " · product: MSP" : c.prod==="non" ? " · product: not MSP" : "")+'</small>'+
+// 12-08: the name opens the HubSpot company (portal 1905790) when we know its id; the small ↗ opens the website
+const hsCo = c => c.cid && /^\d+$/.test(c.cid) ? '<a class="wf-site" href="https://app.hubspot.com/contacts/1905790/record/0-2/'+c.cid+'" target="_blank" rel="noopener noreferrer" title="Open in HubSpot"><b>'+h(c.dom)+'</b></a> <a class="wf-web" href="https://'+h(c.dom)+'" target="_blank" rel="noopener noreferrer" title="Open the website">↗</a>' : site(c.dom);
+const coCell = c => hsCo(c)+'<small class="blk">Hit '+lbl(c.first)+(c.prod==="msp" ? " · product: MSP" : c.prod==="non" ? " · product: not MSP" : "")+'</small>'+
   (c.resent ? '<span class="tag-resent" title="Missed at the time, re-sent to our engine on '+lbl(c.resent)+'. The rep clock starts at the re-send.">re-sent '+lbl(c.resent)+'</span>' : "");
 function listHtml(list, k, st, why){
   st = st || {};
@@ -827,7 +830,7 @@ async function load(){
     if(!r.ok || j.ok===false) throw new Error(j.error || "Request failed ("+r.status+")");
     const ga = {d:[], agg:new Map()};
     (j.ga||[]).forEach(([g, start, grp, s, u])=>{ if(g==="d") ga.d.push({start, grp, s, u}); else ga.agg.set(g+"|"+start+"|"+grp, {s, u}); });
-    const hits = (j.hits||[]).map(([d, dom, seg, cst, cls, stage, routed, at, touch, ttype, tby, ck, sr, bdr])=>({d, dom, seg, cst, cls, stage, routed, at, touch, ttype, tby, ck:ck||"", sr:sr||"", bdr:bdr?String(bdr):""}));
+    const hits = (j.hits||[]).map(([d, dom, seg, cst, cls, stage, routed, at, touch, ttype, tby, ck, sr, bdr, cid])=>({d, dom, seg, cst, cls, stage, routed, at, touch, ttype, tby, ck:ck||"", sr:sr||"", bdr:bdr?String(bdr):"", cid:cid?String(cid):""}));
     const down = new Map(); (j.down||[]).forEach(([d, dom, k])=>{ const x = down.get(dom) || {t:[], c:[]}; x[k].push(d); down.set(dom, x); });
     // books: [day, domain, booked_at] (booked_at since 11-25; older payloads fall back to noon that day)
     const books = new Map(); (j.books||[]).forEach(([d, dom, at])=>{ (books.get(dom) || books.set(dom, []).get(dom)).push({d, t:Date.parse(at || (d+"T12:00:00-05:00"))}); });

@@ -4,7 +4,7 @@
    handed to a rep (owned deals: the rep is DMed at the hit; everything else: when TVL hands it to a BDR) ->
    worked (first call, outgoing email or meeting on the company after the hit) -> worked within 1 business day -> booked a call.
    Data: lb-auto GET /rtb = Supabase rtb_l10_payload() (same feed as the Sales L10 rows, n8n MG3H1WGmKz9AsL0X daily 7:45, and hourly 8am-8pm ET via the refresh chain aSaYa7GOzZvUmCO6 since 12-04).
-     hits  [date, domain, seg, cst, class, stage, routed, first hit time, first touch time, touch type, touched by, check reason]
+     hits  [date, domain, seg, cst, class, stage, routed, first hit time, first touch time, touch type, touched by, check reason, second-opinion reason, assigned BDR HubSpot id (12-08, rtb_hit_stage.bdr_id, set by Step 2 since Dec 1)]
            check reason (12-07): non = vendor|public|enterprise|notit|scrub|cache, msp = second (decided by the second-opinion check), unclear = held|error|unclear
      down  [date, domain, t|c]     books [booking day, company domain]
      src   [date, site jf|cst, domain, sources, flags]  (11-24) every company the product team identified, before our engine
@@ -49,7 +49,7 @@ const BUCKETS = [
 const BK = Object.fromEntries(BUCKETS.map(b=>[b.k, b]));
 const NO_BOOK = new Set(["live_deal","client","dq_deal",""]);
 
-const S = { data:null, view:"week", site:"all", idx:0, open:null, err:"", gaR:{}, custom:null, secOpen:{} };
+const S = { data:null, view:"week", site:"all", idx:0, open:null, err:"", gaR:{}, custom:null, secOpen:{}, fam:null };
 const F = { MSP:1, EMAIL:2, SEEN:4, LEAD:8, JF:16, CS:32, NA:64, OTH:128 };   // NA / OTH: visitor in US+Canada / elsewhere (11-27)
 const HF = { FOUND:1, NONMSP:2, EXCL:4, ACTIVE:8, JFLINE:16, TODO:32, INTENT:64 };
 /* where a TVL-bucket MSP with no TVL since the hit stands today (current HubSpot flags) */
@@ -146,6 +146,7 @@ function cohort(p){
     if(x.cls==="msp" || (!c.cls && x.cls)){ c.cls = x.cls; c.ck = x.ck; c.sr = x.sr; }
     if(!c.stage && x.stage) c.stage = x.stage;
     if(!c.touch && x.touch){ c.touch = x.touch; c.ttype = x.ttype; c.tby = x.tby; }
+    if(!c.bdr && x.bdr) c.bdr = x.bdr;
   });
   // 11-27: a company with any JF hit in the period counts for JF, even if it also hit the CST engine that period
   // (before, the highest segment won, so a JF hit with no page + a CST hit was counted as CST only: 5 in October).
@@ -656,6 +657,77 @@ function render(){
   const exTop = exReal.slice().sort((a,b)=>b.n-a.n).slice(0, 3).map(r=>h(r.l)+" ("+r.n+")").join(" · ");
   const whoTop = Object.keys(who).sort((a,b)=>who[b].length-who[a].length).slice(0, 3).map(k=>h(k)+" "+who[k].length).join(" · ");
   const pageHtml = pageTablesHtml(p, y);
+  /* ---------- 12-08 (Vianney: "inside our engine or excluded and why ... that's kind of not easy to see. Maybe a pie chart";
+     "who worked them? How do we know who worked them?"): the engine is one column per step, the exclusions a donut of five
+     plain families (each opens its reasons), and each rep gets a card with their own leads ---------- */
+  const SHORT = {recv:"Received by the engine", msp:"Workable MSPs", act:"Routable to a rep", handed:"Handed to a rep", worked:"Worked by a rep", fast:"Worked within 1 business day", booked:"Booked a call"};
+  const OFT = {msp:"received", act:"workable", handed:"routable", worked:"routable", fast:"due", booked:"bookable"};
+  const funSteps = steps.filter(s=>!s.div), fmax = Math.max(1, ...funSteps.map(s=>s.n||0));
+  let big = null;   // the step that keeps the smallest share of the one before it (fast and booked have their own base)
+  funSteps.forEach((s, i)=>{ if(!i || !s.of || s.k==="fast" || s.k==="booked") return; const r = s.n/s.of; if(!big || r < big.r) big = {s, r, lost:s.of-s.n}; });
+  const fsel = funSteps.find(s=>s.k===S.open);
+  const funHtml = (big && big.r < .6 ? '<p class="wf-callout"><b>Biggest drop: '+h(SHORT[big.s.k].toLowerCase())+'.</b> '+big.lost+' of '+big.s.of+' '+h(OFT[big.s.k])+' MSPs '+
+      (big.s.k==="worked" ? "have no call, email or meeting from a rep yet." : big.s.k==="handed" ? "haven't been handed to a rep yet." : "stop at this step.")+'</p>' : '')+
+    '<div class="wf-card wf-funcard"><div class="wf-fun">'+funSteps.map(s=>{
+      const hp = Math.max(1.5, 100*(s.n||0)/fmax);
+      return '<button type="button" class="wf-fcol'+(big && big.s===s && big.r < .6 ? " big" : "")+'" data-step="'+s.k+'" aria-expanded="'+(S.open===s.k)+'" title="'+h(s.l+(s.sub ? ". "+s.sub : ""))+'">'+
+        '<span class="wf-fval">'+num(s.n)+'</span><span class="wf-fbar"><span style="height:'+hp.toFixed(1)+'%"></span></span>'+
+        '<span class="wf-flab">'+h(SHORT[s.k]||s.l)+'</span><span class="wf-fpct">'+(s.of!=null ? pct(s.n, s.of)+" of "+h(OFT[s.k]||"") : "all companies")+'</span></button>'; }).join("")+'</div>'+
+    (fsel ? '<div class="wf-fsel"><b>'+h(fsel.l)+'</b>'+(fsel.sub ? '<small class="'+(fsel.warn ? "warn" : "")+'">'+h(fsel.sub)+'</small>' : "")+'</div>'+listHtml(fsel.list, fsel.k, fsel, fsel.why || exLabel)
+      : '<p class="wf-fhint">Click a column to see its companies, then switch between Included and Not included.</p>')+'</div>';
+  // Excluded: five families, fixed colours, each opening its named reasons
+  const FAM = [
+    {k:"fnot",  l:"Not an MSP we sell to", keys:["xvendor","xpublic","xent","xnotit","xnon"], c:"var(--c-msp)"},
+    {k:"fchk",  l:"Couldn't be checked", keys:["xcannot","xheld","xerr","xunclear"], c:"var(--c-reach)"},
+    {k:"fhs",   l:"Excluded in HubSpot", keys:["xflag","xperm"], c:"var(--c-work)"},
+    {k:"fown",  l:"Client, DQ'd, CST's or booked themselves", keys:["xclient","xdq","xcstdeal","xcst","xself"], c:"var(--c-fast)"},
+    {k:"fwait", l:"HubSpot stage not checked yet", keys:["xunchk"], c:"var(--fill-soft)"},
+  ].map(f=>{ const R = INSIDE.filter(r=>f.keys.includes(r.k) && r.L.length); return {...f, R, n:R.reduce((a, r)=>a + r.L.length, 0)}; });
+  if(S.fam && !FAM.some(f=>f.k===S.fam && f.n)) S.fam = null;
+  const famOn = FAM.filter(f=>f.n), famTot = famOn.reduce((a, f)=>a + f.n, 0);
+  const donut = () => { const R = 62, C = 2*Math.PI*R; let off = 0;
+    const segs = famOn.map(f=>{ const len = C*f.n/famTot, gap = famOn.length > 1 ? Math.min(2.5, len/3) : 0;
+      const el = '<circle class="wf-dseg'+(S.fam===f.k ? " on" : "")+'" data-fam="'+f.k+'" r="'+R+'" cx="80" cy="80" fill="none" stroke="'+f.c+'" stroke-width="'+(S.fam===f.k ? 30 : 24)+'" stroke-dasharray="'+(len-gap).toFixed(2)+' '+(C-len+gap).toFixed(2)+'" stroke-dashoffset="'+(-off).toFixed(2)+'" transform="rotate(-90 80 80)"><title>'+h(f.l+": "+f.n+" ("+pct(f.n, famTot)+")")+'</title></circle>';
+      off += len; return el; }).join("");
+    return '<svg class="wf-donut" viewBox="0 0 160 160" role="img" aria-label="'+h(famOn.map(f=>f.l+" "+f.n).join(", "))+'">'+segs+
+      '<text x="80" y="80" text-anchor="middle" class="wf-dn">'+famTot+'</text><text x="80" y="98" text-anchor="middle" class="wf-ds">not handed to a rep</text></svg>'; };
+  const famSel = FAM.find(f=>f.k===S.fam);
+  const exBefore = exRows.slice(0, exRows.findIndex(r=>r.div && /^Inside/.test(r.div)));
+  const exSpot = exRows.slice(exRows.findIndex(r=>r.div && /^Spot check/.test(r.div)));
+  const exHtml = '<div class="wf-card wf-excard">'+(famTot ? '<div class="wf-exgrid">'+donut()+
+      '<div><p class="wf-exhead">'+famTot+' of the '+eng.length+' companies our engine received were not handed to a rep. Click a reason to see why.</p><div class="wf-famlist">'+
+      FAM.map(f=>'<button type="button" class="wf-fam" data-fam="'+f.k+'" aria-expanded="'+(S.fam===f.k)+'"'+(f.n ? "" : " disabled")+'><i style="background:'+f.c+'"></i><span>'+h(f.l)+
+        (f.n ? '<small>'+h(f.R.map(r=>r.l+" "+r.L.length).join(" · "))+'</small>' : "")+'</span><b>'+f.n+'</b><em>'+pct(f.n, famTot)+'</em></button>').join("")+'</div></div></div>'
+      : '<p class="wf-fhint">Every company our engine received was handed to a rep.</p>')+
+    (famSel ? '<ol class="wf-steps wf-famrows">'+famSel.R.map(r=>stepRow({k:r.k, l:r.l, n:r.L.length, of:eng.length, list:r.L, max:Math.max(1, famSel.n), cls:"sub", sub:r.sub})).join("")+'</ol>' : "")+'</div>'+
+    '<h4 class="wf-h4">Before our engine, and the spot check</h4><div class="wf-card"><ol class="wf-steps">'+exBefore.concat(exSpot).map(s=>stepRow(s)).join("")+'</ol></div>';
+  // Reps: the BDR Step 2 assigned each lead to (recorded since Dec 1), and how far each of their leads got
+  const REP = {"186687854":"Brandon Cameron", "93657006":"Issa Hattar"};
+  const REPST = [
+    {l:"Worked within 1 business day", c:"var(--c-work)", f:c=>c.fast},
+    {l:"Worked, later than 1 business day", c:"var(--c-msp)", f:c=>c.touchMs && !c.fast},
+    {l:"Handed, not worked yet", c:"var(--c-reach)", f:c=>!c.touchMs && c.handed},
+    {l:"Not handed yet (waiting for contacts)", c:"var(--fill-soft)", f:c=>!c.touchMs && !c.handed},
+  ];
+  const byRep = new Map(); x.act.forEach(c=>{ const k = REP[c.bdr] ? c.bdr : c.bdr ? "other" : "none"; (byRep.get(k) || byRep.set(k, []).get(k)).push(c); });
+  const repKeys = [...Object.keys(REP).filter(k=>byRep.has(k)), ...["other","none"].filter(k=>byRep.has(k))];
+  const repName = k => REP[k] || (k==="other" ? "Another owner" : "Rep not recorded");
+  const repCard = k => { const L = byRep.get(k), W = L.filter(c=>c.touchMs), by = {}; W.forEach(c=>{ const n = c.tby || "Unknown"; by[n] = (by[n]||0) + 1; });
+    const self = REP[k] ? (by[REP[k]] || 0) : null, else_ = self!=null ? W.length - self : 0;
+    return '<button type="button" class="wf-rep" data-step="rep:'+k+'" aria-expanded="'+(S.open==="rep:"+k)+'">'+
+      '<span class="wf-repn">'+h(repName(k))+'</span><span class="wf-reps">'+(k==="none" ? "Hits before Dec 1, when the assigned rep wasn't recorded yet" : L.length+" routable MSP"+(L.length===1 ? "" : "s")+" assigned")+'</span>'+
+      '<span class="wf-repbig"><b>'+W.length+'</b> of '+L.length+' worked <small>'+pct(W.length, L.length)+'</small></span>'+
+      '<span class="wf-stack" role="img" aria-label="'+h(REPST.map(s=>s.l+" "+L.filter(s.f).length).join(", "))+'">'+REPST.map(s=>{ const n = L.filter(s.f).length; return n ? '<span style="flex:'+n+';background:'+s.c+'" title="'+h(s.l+": "+n)+'"></span>' : ""; }).join("")+'</span>'+
+      '<span class="wf-repk">'+REPST.map(s=>{ const n = L.filter(s.f).length; return n ? '<span><i style="background:'+s.c+'"></i>'+h(s.l)+' <b>'+n+'</b></span>' : ""; }).join("")+'</span>'+
+      (else_ > 0 ? '<span class="wf-reps">'+else_+' first touched by someone else ('+h(Object.keys(by).filter(n=>n!==REP[k]).join(", "))+')</span>' : "")+'</button>'; };
+  const repSel = S.open && S.open.startsWith("rep:") ? byRep.get(S.open.slice(4)) : null;
+  const repHtml = '<p class="wf-lede">How we know: every hour we look in HubSpot for the first call, outgoing email or meeting logged after the hit, on the company or on anyone with an email at its domain (Nooks calls included). The rep is whoever owns that call, email or meeting. The assigned rep is the BDR our engine picked for the lead (recorded since Dec 1). Click a rep to see each of their leads.</p>'+
+    (repKeys.length ? '<div class="wf-reps-grid">'+repKeys.map(repCard).join("")+'</div>'+(repSel ? '<div class="wf-card wf-panel">'+listHtml(repSel, "rep", {}, null)+'</div>' : "")
+      : '<p class="wf-fhint">No routable MSPs in this period.</p>')+
+    (whoRows ? '<h4 class="wf-h4">Who made the first touch</h4><div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Rep</th><th>First touches</th><th>Within 1 business day</th><th>Median time</th><th>How</th></tr></thead><tbody>'+whoRows+'</tbody></table></div>' : "")+
+    '<details class="wf-more"><summary>By where the company stood in HubSpot on the hit day</summary><div class="table-wrap"><table class="wf-tbl"><thead><tr><th>HubSpot on the hit day</th><th>MSPs</th><th>Handed to a rep</th><th>Worked</th><th>Within 1 business day</th><th>Median to first touch</th><th>Booked</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+  const repLine = repKeys.filter(k=>REP[k]).map(k=>{ const L = byRep.get(k); return h(REP[k].split(" ")[0])+": "+L.filter(c=>c.touchMs).length+" of "+L.length+" worked"; }).join(" · ");
+  const famLine = famOn.slice().sort((a, b)=>b.n-a.n).slice(0, 3).map(f=>h(f.l)+" "+f.n).join(" · ");
   body.innerHTML =
     '<div class="wf-tiles">'+tiles.map(t=>'<div class="wf-tile"><div class="wf-tn '+(t.tone||"")+'">'+h(t.n)+'</div><div class="wf-tl">'+h(t.l)+'</div><div class="wf-ts">'+h(t.s)+'</div></div>').join("")+'</div>'+
     (true ? (p.end < FIX_DAY ? '<div class="wf-mark before"><b>Before the Nov 24 fixes.</b> Repeat visitors, company-only hits and direct bridge posts were not reaching our engine in this period.</div>'
@@ -665,13 +737,9 @@ function render(){
     // 12-07: worked count corrected (calls logged only on a contact whose company is a duplicate record were missed); re-checked from Oct 1
     (p.end >= "2026-10-01" ? '<details class="wf-mark wf-note"><summary><b>Dec 7: worked count corrected.</b> Calls logged on a contact, not on the company, now count.</summary><p>Reps call through Nooks, which logs the call on the contact. When that contact sat on a second (duplicate) HubSpot company record for the same business, the old check never saw the call, so the lead showed as not worked. A rep touch now counts if it is on the company or on anyone with an email at the company&#39;s domain. Every untouched hit from Oct 1 was re-checked on Dec 7.</p></details>' : '')+
     sec("flow", "From the website to our engine", y.reached.length+" of "+y.msp.length+" MSPs reached our engine", flowHtml+knowHtml)+
-    sec("engine", "Inside our engine: handed, worked, booked", x.worked.length+" of "+x.act.length+" routable MSPs worked · "+x.booked.length+" booked",
-      '<p class="wf-lede">Click any step to see the companies in it, then switch between Included and Not included.</p><div class="wf-card"><ol class="wf-steps">'+steps.map(s=>stepRow(s)).join("")+'</ol></div>')+
-    sec("excluded", "Excluded, and why", exReal.length ? exTop : "nothing excluded",
-      '<p class="wf-lede">Every company that stopped, under one named reason. Click a reason to see the companies.</p><div class="wf-card"><ol class="wf-steps">'+exRows.map(s=>stepRow(s)).join("")+'</ol></div>')+
-    (true ? sec("reps", "Where the MSPs stood, and who worked them", whoTop ? "first touches: "+whoTop : "no rep touches yet",
-      '<div class="table-wrap"><table class="wf-tbl"><thead><tr><th>HubSpot on the hit day</th><th>MSPs</th><th>Handed to a rep</th><th>Worked</th><th>Within 1 business day</th><th>Median to first touch</th><th>Booked</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
-      (whoRows ? '<h4 class="wf-h4">Who made the first touch</h4><div class="table-wrap"><table class="wf-tbl"><thead><tr><th>Rep</th><th>First touches</th><th>Within 1 business day</th><th>Median time</th><th>How</th></tr></thead><tbody>'+whoRows+'</tbody></table></div>' : "")) : "")+
+    sec("engine", "Inside our engine: handed, worked, booked", x.worked.length+" of "+x.act.length+" routable MSPs worked · "+x.booked.length+" booked", funHtml)+
+    sec("excluded", "Excluded, and why", famTot ? famLine : "nothing excluded", exHtml)+
+    sec("reps", "Who is working the leads", repLine || (whoTop ? "first touches: "+whoTop : "no rep touches yet"), repHtml)+
     (pageHtml ? sec("pages", "By landing page", "visitors, companies identified and MSPs per page group", pageHtml.replace(/^<h3 class="wf-h3">[^<]*<\/h3>/, "")) : "")+
     (jf && (S.view==="week" || S.view==="month" || S.view==="quarter") ? sec("trend", "Trend: is the drop-off shrinking?", "", trendHtml()) : '')+
     sec("source", "By source: where each feed drops off before our engine", "", 
@@ -759,7 +827,7 @@ async function load(){
     if(!r.ok || j.ok===false) throw new Error(j.error || "Request failed ("+r.status+")");
     const ga = {d:[], agg:new Map()};
     (j.ga||[]).forEach(([g, start, grp, s, u])=>{ if(g==="d") ga.d.push({start, grp, s, u}); else ga.agg.set(g+"|"+start+"|"+grp, {s, u}); });
-    const hits = (j.hits||[]).map(([d, dom, seg, cst, cls, stage, routed, at, touch, ttype, tby, ck, sr])=>({d, dom, seg, cst, cls, stage, routed, at, touch, ttype, tby, ck:ck||"", sr:sr||""}));
+    const hits = (j.hits||[]).map(([d, dom, seg, cst, cls, stage, routed, at, touch, ttype, tby, ck, sr, bdr])=>({d, dom, seg, cst, cls, stage, routed, at, touch, ttype, tby, ck:ck||"", sr:sr||"", bdr:bdr?String(bdr):""}));
     const down = new Map(); (j.down||[]).forEach(([d, dom, k])=>{ const x = down.get(dom) || {t:[], c:[]}; x[k].push(d); down.set(dom, x); });
     // books: [day, domain, booked_at] (booked_at since 11-25; older payloads fall back to noon that day)
     const books = new Map(); (j.books||[]).forEach(([d, dom, at])=>{ (books.get(dom) || books.set(dom, []).get(dom)).push({d, t:Date.parse(at || (d+"T12:00:00-05:00"))}); });
@@ -836,7 +904,8 @@ $("wfPrev").addEventListener("click", ()=>{ S.idx++; S.open = null; render(); })
 $("wfNext").addEventListener("click", ()=>{ S.idx--; S.open = null; render(); });
 $("wfBody").addEventListener("click", e=>{
   const sd = e.target.closest("button[data-side]"); if(sd){ if(!sd.disabled){ S.side = sd.dataset.side; render(); } return; }
-  const b = e.target.closest("button[data-step]"); if(!b || b.disabled) return;
+  const fm = e.target.closest("[data-fam]"); if(fm){ S.fam = S.fam===fm.dataset.fam ? null : fm.dataset.fam; S.open = null; render(); return; }
+  const b = e.target.closest("[data-step]"); if(!b || b.disabled) return;
   S.open = S.open===b.dataset.step ? null : b.dataset.step; S.side = "in"; render(); });
 // last week is the default view: this week is usually too fresh to read
 S.idx = 1;

@@ -98,6 +98,28 @@ test("a zero count is not a warning, and no jobs is not a button", () => {
   assert.match(shut, /aria-expanded="false"/);
 });
 
+test("archived and done JF rows never count, and a real paused job still does", () => {
+  const t = Date.parse("2026-12-09T14:57:00.000Z");
+  const rows = [
+    { job_key: "backlog-jf-cst-directory", title: "JF CST directory backlog", team: "jf", kind: "backlog", queue: "jf-cst-directory", status: "done", archived: false, updated_at: "2026-12-09T14:15:07.717Z", finished_at: "2026-12-04T21:02:37.989Z", stale_after_min: 4320, reported_by: "bot:max-tvl-feed" },
+    { job_key: "backlog-jf-rtb-hits", title: "JF RTB backlog", team: "jf", kind: "backlog", queue: "jf-rtb-hits", status: "done", archived: false, updated_at: "2026-12-09T14:15:06.497Z", finished_at: "2026-12-09T14:15:06.497Z", stale_after_min: 4320, reported_by: "bot:max-tvl-feed" },
+    { job_key: "tvl-20129-20261207", title: "JF RTB hits", team: "jf", kind: "queue", queue: "jf-rtb-hits", status: "blocked", archived: true, updated_at: "2026-12-07T19:11:48.891Z", stale_after_min: 90, reported_by: "bot:tvl-verifier", note: "awaiting Max GO" },
+  ];
+  for (const j of rows) {
+    assert.equal(gb.needsAttnAt(j, t), false, j.job_key);
+    assert.equal(gb.isQuietAt(j, t), false, j.job_key);
+  }
+  assert.equal(gb.onTab(rows[2]), false);
+  assert.deepEqual(gb.tabCounts(rows, "jf", t), { running: 0, active: 0, attn: 0, finished: 2 });
+  assert.equal(gb.lookTileState(true, 0, false).caption, "none right now");
+  assert.equal(gb.lookTileState(true, 0, false).warn, false);
+  const paused = { job_key: "live-20129-20261209", team: "jf", status: "paused", archived: false, updated_at: "2026-12-08T21:18:22.286Z", stale_after_min: 90, reported_by: "live:tvl-coord", queue: "jf-rtb-hits", note: "Idle" };
+  assert.equal(gb.tabCounts([paused], "jf", t).attn, 1);
+  assert.equal(gb.needsAttnAt(paused, t), true);
+  assert.match(gb.lookTileHtml(true, 1, false), /<button/);
+  assert.match(gb.whyText(paused, t), /^Paused: Idle\./);
+});
+
 test("quiet starts after stale_after_min, not at it", () => {
   const j = { status: "blocked", updated_at: new Date(T - 90 * 60000).toISOString(), stale_after_min: 90, job_key: "x" };
   assert.equal(gb.isQuietAt(j, T), false);

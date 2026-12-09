@@ -61,17 +61,31 @@ function fmtWhen(iso){
 
 const processed = j => (j.done||0) + (j.skipped||0) + (j.failed||0);
 
-/* Quiet is "no report within stale_after_min", for every status except done.
-   A blocked or paused job that has gone silent is quiet too, not only a running one. */
+/* A hidden job (archived) and a finished job never count, even if /list still sends them.
+   Quiet is "no report within stale_after_min" for every other status, not only running. */
+function onTab(j){
+  return !!j && j.archived !== true;
+}
 function isQuietAt(j, t){
-  if(!j || j.status === "done") return false;
+  if(!onTab(j) || j.status === "done") return false;
   const ms = Date.parse(j.updated_at);
   if(!isFinite(ms)) return false;
   return (t - ms) > (Number(j.stale_after_min) || 30) * 60000;
 }
 function needsAttnAt(j, t){
-  if(!j || j.status === "done") return false;
+  if(!onTab(j) || j.status === "done") return false;
   return j.status === "paused" || j.status === "blocked" || j.status === "error" || (j.status === "running" && isQuietAt(j, t));
+}
+function tabCounts(list, team, t){
+  const teamOk = x => team === "all" || x === team || x === "both";
+  const shown = (list || []).filter(j => onTab(j) && teamOk(j.team));
+  const active = shown.filter(j => j.status !== "done");
+  return {
+    running: active.filter(j => j.status === "running" && !isQuietAt(j, t)).length,
+    active: active.length,
+    attn: shown.filter(j => needsAttnAt(j, t)).length,
+    finished: shown.filter(j => j.status === "done").length,
+  };
 }
 const isStalled = j => j.status === "running" && isQuietAt(j, now());
 const needsAttn = j => needsAttnAt(j, now());
@@ -303,14 +317,14 @@ function render(){
   if(!S.loaded){ body.innerHTML = '<div class="gb-empty"><b>Loading…</b></div>'; return; }
 
   const teamOk = t => S.team === "all" || t === S.team || t === "both";
-  const jobs = S.jobs.filter(j => teamOk(j.team));
+  const jobs = S.jobs.filter(j => onTab(j) && teamOk(j.team));
   const keys = new Set(jobs.map(j => j.job_key));
+  const counts = tabCounts(S.jobs, S.team, now());
   const active = jobs.filter(j => j.status !== "done");
-  const none = !S.jobs.length;
+  const none = !S.jobs.some(onTab);
   const attn = jobs.filter(needsAttn).sort((a,b) => (Date.parse(a.updated_at) || 0) - (Date.parse(b.updated_at) || 0));
   if(none) S.lookOpen = false;
-  const running = active.filter(j => j.status === "running" && !isStalled(j));
-  const done = jobs.filter(j => j.status === "done");
+  const runningN = counts.running, activeN = counts.active, attnN = counts.attn, doneN = counts.finished;
   const withTotal = active.filter(j => j.total > 0);
   const sumP = withTotal.reduce((a,j) => a + Math.min(processed(j), j.total), 0), sumT = withTotal.reduce((a,j) => a + j.total, 0);
   const qIn = QUEUES.filter(q => teamOk(q.team)).map(q => S.lists[q.list]).filter(l => l && l.companies != null);
@@ -318,10 +332,10 @@ function render(){
   const overall = sumT ? Math.round(sumP / sumT * 100) : null;
 
   let out = '<div class="gb-tiles">' +
-    '<div class="gb-tile"><div class="k">Running</div><div class="v">' + (none ? "–" : running.length) + '</div><div class="s">' + (none ? "nothing reported yet" : "of " + active.length + " active job" + (active.length === 1 ? "" : "s")) + '</div></div>' +
-    lookTileHtml(!none, attn.length, S.lookOpen) +
+    '<div class="gb-tile"><div class="k">Running</div><div class="v">' + (none ? "–" : runningN) + '</div><div class="s">' + (none ? "nothing reported yet" : "of " + activeN + " active job" + (activeN === 1 ? "" : "s")) + '</div></div>' +
+    lookTileHtml(!none, attnN, S.lookOpen) +
     '<div class="gb-tile" title="Companies sitting in the four fishing-queue lists in HubSpot right now"><div class="k">In HubSpot queues</div><div class="v">' + (inQ == null ? "–" : num(inQ)) + '</div><div class="s">companies waiting, live</div></div>' +
-    '<div class="gb-tile"><div class="k">Finished</div><div class="v">' + (none ? "–" : done.length) + '</div><div class="s">last 7 days</div></div>' +
+    '<div class="gb-tile"><div class="k">Finished</div><div class="v">' + (none ? "–" : doneN) + '</div><div class="s">last 7 days</div></div>' +
     '<div class="gb-tile wide"><div class="k">All active jobs combined</div><div class="v">' + (overall == null ? "–" : overall + "%") + '</div>' +
       '<div class="s">' + (sumT ? num(sumP) + " of " + num(sumT) + " across " + withTotal.length + " job" + (withTotal.length === 1 ? "" : "s") + " with a total" : "no active job has a total yet") + '</div></div>' +
     '</div>' + lookPanelHtml(attn);
@@ -381,7 +395,7 @@ function render(){
 
 function syncBadge(){
   const b = $("roGrokBadge"); if(!b) return;
-  const n = S.jobs.filter(needsAttn).length;
+  const n = tabCounts(S.jobs, "all", now()).attn;
   b.hidden = !n; b.textContent = n ? String(n) : "";
   b.title = n ? n + " Grok Bot job" + (n === 1 ? "" : "s") + " need a look" : "";
 }
@@ -458,7 +472,7 @@ function jumpTo(key){
   window.setTimeout(() => el.classList.remove("gb-flash"), 2400);
 }
 if(typeof module !== "undefined" && module.exports && typeof document === "undefined"){
-  module.exports = { whyText, isQuietAt, needsAttnAt, reporterName, reporterLine, keyRunDate, etDayKey, roughSpan, everyPhrase, updatedLine, lookTileState, lookTileHtml, queueLabel };
+  module.exports = { whyText, isQuietAt, needsAttnAt, onTab, tabCounts, reporterName, reporterLine, keyRunDate, etDayKey, roughSpan, everyPhrase, updatedLine, lookTileState, lookTileHtml, queueLabel };
 }else if(document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
 else init();
 })();

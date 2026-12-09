@@ -400,7 +400,7 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
 :is(#wfSec,#cstSec) .wf-web{ font-size:11px; color:var(--ink-3, #6b7280); text-decoration:none; margin-left:2px; } :is(#wfSec,#cstSec) .wf-web:hover{ color:var(--c-msp); }
 :is(#wfSec,#cstSec) .wf-callout{margin:0 0 10px;padding:10px 14px;border-radius:10px;border-left:4px solid var(--behind);background:color-mix(in srgb,var(--behind) 8%,var(--panel));font-size:14px}
 :is(#wfSec,#cstSec) .wf-funcard{padding:16px 14px 6px}
-:is(#wfSec,#cstSec) .wf-fun{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;align-items:end}
+:is(#wfSec,#cstSec) .wf-fun{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;align-items:stretch}
 :is(#wfSec,#cstSec) .wf-fcol{display:flex;flex-direction:column;align-items:center;gap:6px;box-sizing:border-box;width:100%;min-width:0;padding:8px 4px 10px;border:0;border-radius:12px;background:transparent;color:inherit;font:inherit;text-align:center;cursor:pointer}
 :is(#wfSec,#cstSec) .wf-fcol:hover{background:color-mix(in srgb,var(--fill) 5%,var(--panel))}
 :is(#wfSec,#cstSec) .wf-fcol[aria-expanded="true"]{box-shadow:inset 0 0 0 2px var(--fill)}
@@ -408,7 +408,7 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
 :is(#wfSec,#cstSec) .wf-fbar{display:flex;align-items:flex-end;justify-content:center;width:100%;height:150px}
 :is(#wfSec,#cstSec) .wf-fbar span{display:block;width:min(64px,80%);background:var(--fill);border-radius:4px 4px 0 0;min-height:2px}
 :is(#wfSec,#cstSec) .wf-fcol.big .wf-fbar span{background:var(--behind)} :is(#wfSec,#cstSec) .wf-fcol.big .wf-fval{color:var(--behind)}
-:is(#wfSec,#cstSec) .wf-flab{font-weight:600;font-size:13px;line-height:1.25;overflow-wrap:anywhere}
+:is(#wfSec,#cstSec) .wf-flab{font-weight:600;font-size:13px;line-height:1.25;min-height:2.5em;overflow-wrap:anywhere}
 :is(#wfSec,#cstSec) .wf-fpct{font-size:12px;color:var(--muted)}
 :is(#wfSec,#cstSec) .wf-fhint{margin:8px 6px 10px;font-size:13px;color:var(--muted)}
 :is(#wfSec,#cstSec) .wf-fsel{margin:10px 4px 8px;padding-top:10px;border-top:1px solid var(--line);font-size:14px}

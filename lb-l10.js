@@ -109,6 +109,14 @@
     <div class="ib-h" style="margin-top:22px">By show-up confirmation</div>
     <div class="table-wrap" id="axByConf"></div>
     <details class="how"><summary>How this is counted</summary><div>Every booked disco, split by how the lead confirmed they would show (deal flags in HubSpot, first match wins): <b>Confirmed on call with Sarah</b> (Sarah ran Mark Confirmed on her call; bookings from Nov 20, when she went live) → <b>Replied YES to a text</b> (Sarah's texts or the older reminder SMS) → <b>Clicked "I'll be there"</b> (thank-you or pre-call VSL page) → <b>No confirmation</b>. The flags are per deal, so a deal booked twice carries the same flag on both bookings. Same show-rate definitions as the rest of the page. Bookings whose slot has not come up yet are not in any rate. Click a number to see the deals.</div></details>
+    <div class="sec-head" style="margin:26px 0 8px"><div class="ib-h" style="margin:0">By booking lead time</div>
+      <div class="seg" id="ltWho" role="group" aria-label="Lead type">
+        <button data-w="all" aria-pressed="true">All</button>
+        <button data-w="inb" aria-pressed="false">Inbound</button>
+        <button data-w="out" aria-pressed="false">Outbound</button>
+      </div></div>
+    <div class="table-wrap" id="axByLead"></div>
+    <details class="how"><summary>How this is counted</summary><div><b>Lead time</b> = calendar days (Toronto time) from the day the call was booked to the day of its first slot: same day = booked for later that day, next day = booked for tomorrow, and so on. A reschedule doesn't change it; it is always booking → first slot. Bookings with no booking date on record sit in their own row so the rows add up to the total. <b>Inbound / Outbound</b> uses the same rule as the Inbound section (first-touch inbound channel, or booked by the lead / CloseBot; an RTB hit counts as outbound). Same show-rate definitions as the rest of the page. Bookings whose slot has not come up yet are not in any rate. Click a number to see the deals.</div></details>
     <div class="sec-head" style="margin:26px 0 10px">
       <div class="ib-h" style="margin:0">Trend</div>
       <div class="ib-ctl">
@@ -390,15 +398,19 @@ const L10 = {
   bd: {kind:"month", offset:0, rep:"all", rows:{}},
   ib: {kind:"month", offset:0, who:"all", rows:{}},
   cf: {rows:{}},   // AEs view: by show-up confirmation
+  lt: {rows:{}, who:"all"},   // AEs view: by booking lead time
 };
 // a breakdown row = {key, name, pred, cls}; its predicate is registered so statsFor / openList can use it like a person
 function bkRow(sec, key, name, pred, cls){ const pk = "l10:"+sec+":"+key; PRED.set(pk, pred); const r = {key, pk, name, cls}; L10[sec].rows[key] = r; return r; }
 const bkStats = (r, p) => statsFor(r.pk, "bdr", p);
-function bkTable(sec, rows, p){
-  const pp = gCmpOn() ? gPrev() : null;
-  return `<table class="ib-tbl"><thead><tr><th></th>${BK_COLS.map(c=>ppCol(c)?`<th>${c.label}</th>`:"").join("")}</tr></thead><tbody>${rows.map(r=>{
+// show-up-only tables (confirmation, lead time): leave out the pipeline columns
+const BK_PIPE = ["Designs","Design/Audit","Audits run","Closes","MRR"];
+const bkShowOnly = c => !BK_PIPE.includes(c.label);
+function bkTable(sec, rows, p, colOk){
+  const pp = gCmpOn() ? gPrev() : null, on = c => ppCol(c) && (!colOk || colOk(c));
+  return `<table class="ib-tbl"><thead><tr><th></th>${BK_COLS.map(c=>on(c)?`<th>${c.label}</th>`:"").join("")}</tr></thead><tbody>${rows.map(r=>{
     const t = bkStats(r, p), tp = pp ? bkStats(r, pp) : null;
-    return `<tr class="${r.cls||""}"><td>${esc(r.name)}</td>${BK_COLS.map((c,i)=>!ppCol(c) ? "" : `<td><span class="click" data-bk="${sec}|${esc(r.key)}" data-bkc="${i}">${bkShown(c, c.f(t))}</span>${c.sub&&c.sub(t)?`<small>${c.sub(t)}</small>`:""}${tp?dl(c.f(t), c.f(tp), {pct:c.pct, money:c.money, lower:c.lower}):""}</td>`).join("")}</tr>`;
+    return `<tr class="${r.cls||""}"><td>${esc(r.name)}</td>${BK_COLS.map((c,i)=>!on(c) ? "" : `<td><span class="click" data-bk="${sec}|${esc(r.key)}" data-bkc="${i}">${bkShown(c, c.f(t))}</span>${c.sub&&c.sub(t)?`<small>${c.sub(t)}</small>`:""}${tp?dl(c.f(t), c.f(tp), {pct:c.pct, money:c.money, lower:c.lower}):""}</td>`).join("")}</tr>`;
   }).join("") || `<tr><td class="empty" colspan="${BK_COLS.length+1}">Nothing in this period.</td></tr>`}</tbody></table>`;
 }
 function bkTiles(sec, row, bench, benchName, p){
@@ -476,7 +488,7 @@ const SARAH_LIVE = "2026-11-20";
 const CONF_ROWS = [["sarah","Confirmed on call with Sarah"],["yes","Replied YES to a text"],["page","Clicked \"I'll be there\" (page)"],["none","No confirmation"]];
 function confOf(r){
   const a = attrOf(r.deal_id);
-  if(String(a.showup_confirmed_sara_call)==="true" && (r.booked_at||r.first_slot||"") >= SARAH_LIVE) return "sarah";
+  if(String(a.showup_confirmed_sara_call)==="true" && (r.booked_at||r.first_slot||r.at||"") >= SARAH_LIVE) return "sarah";
   if(a.showup_confirmed_replied_yes==="Yes") return "yes";
   if(a.showup_confirmed_thankyou_page==="Yes" || a.showup_confirmed_vsl_page==="Yes") return "page";
   return "none";
@@ -486,7 +498,31 @@ function renderConfBreakdown(){
   L10.cf.rows = {}; const p = gP();
   const rows = CONF_ROWS.map(([k,n])=>bkRow("cf", k, n, r=>confOf(r)===k));
   const all = bkRow("cf", "all", "All discos", ()=>true, "tot");
-  box.innerHTML = bkTable("cf", [...rows.filter(r=>{ const t = bkStats(r,p); return t.books.length || t.dueN || t.fall.length; }), all], p);
+  box.innerHTML = bkTable("cf", [...rows.filter(r=>{ const t = bkStats(r,p); return t.books.length || t.dueN || t.fall.length; }), all], p, bkShowOnly);
+}
+/* AEs view: show-up by booking lead time (12-10). Days = Toronto calendar days from booked_at to the first slot. */
+const LT_ROWS = [["d0","Same day",d=>d<=0],["d1","Next day",d=>d===1],["d2","2 days",d=>d===2],["d3","3 days",d=>d===3],["d45","4–5 days",d=>d>=4&&d<=5],
+  ["d67","6–7 days",d=>d>=6&&d<=7],["d814","8–14 days",d=>d>=8&&d<=14],["d15","15+ days",d=>d>=15]];
+const daysOf = r => (r.booked_at && r.first_slot) ? Math.round((Date.parse(torDay(r.first_slot)+"T12:00:00Z")-Date.parse(torDay(r.booked_at)+"T12:00:00Z"))/864e5) : null;
+// a booking uses its own lead time; a deal event (design, close…) has no booking date, so it uses the lead time of the deal's latest booking before it
+let LT_DEAL = null;
+function leadDays(r){
+  if(r.first_slot) return daysOf(r);
+  if(!LT_DEAL){ LT_DEAL = new Map(); effShowup().filter(x=>!x.dropped && x.booked_at).forEach(x=>{ const k = String(x.deal_id); (LT_DEAL.get(k) || LT_DEAL.set(k, []).get(k)).push(x); }); }
+  const all = LT_DEAL.get(String(r.deal_id)) || [];
+  const before = all.filter(x=>!r.at || x.booked_at <= r.at).sort((a,b)=>a.booked_at<b.booked_at?1:-1);
+  const pick = before[0] || all.slice().sort((a,b)=>a.booked_at<b.booked_at?-1:1)[0];   // none before it: the deal's first booking
+  return pick ? daysOf(pick) : null;
+}
+function renderLeadBreakdown(){
+  const box = document.getElementById("axByLead"); if(!box) return;
+  const st = L10.lt; st.rows = {}; LT_DEAL = null; const p = gP();
+  document.querySelectorAll("#ltWho button").forEach(b=>b.setAttribute("aria-pressed", b.dataset.w===st.who));
+  const who = st.who==="inb" ? (r=>isInbLead(r)) : st.who==="out" ? (r=>!isInbLead(r)) : (()=>true);
+  const rows = LT_ROWS.map(([k,n,f])=>bkRow("lt", k, n, r=>{ const d = leadDays(r); return d!=null && f(d) && who(r); }));
+  rows.push(bkRow("lt", "nob", "No booking date", r=>leadDays(r)==null && who(r)));   // so the rows add up to the total
+  const all = bkRow("lt", "all", {all:"All discos", inb:"All inbound", out:"All outbound"}[st.who], r=>who(r), "tot");
+  box.innerHTML = bkTable("lt", [...rows.filter(r=>{ const t = bkStats(r,p); return t.books.length || t.dueN || t.fall.length; }), all], p, bkShowOnly);
 }
 function renderL10(){
   if(!document.getElementById("bdSec")) return;
@@ -506,6 +542,7 @@ for(const sec of ["bd","ib"]){
   });
 }
 document.querySelectorAll("#ibWho button").forEach(b=>b.onclick=()=>{ L10.ib.who=b.dataset.w; renderInboundBreakdown(); });
+document.querySelectorAll("#ltWho button").forEach(b=>b.onclick=()=>{ L10.lt.who=b.dataset.w; renderLeadBreakdown(); });
 document.getElementById("axSec").addEventListener("click", e=>{
   const c = e.target.closest("[data-bk]"); if(!c) return;
   const [s2, key] = c.dataset.bk.split("|"); const r = L10[s2] && L10[s2].rows[key], col = BK_COLS[+c.dataset.bkc]; if(!r || !col) return;
@@ -1438,7 +1475,7 @@ function renderAEs(){
       const d = pp ? dl(v, axVal(c, r, pp), {pct:c.ratio, money:c.money, lower:["dq","ans","pns"].includes(c.id)}) : "";
       return `<td>${cell}${sub?`<small>${sub}</small>`:""}${d}</td>`;
     }).join("")}</tr>`).join("")}</tbody></table>`;
-  renderConfBreakdown();
+  renderConfBreakdown(); renderLeadBreakdown();
   // trend controls
   const whoOpts = [["all","All AEs"], ...AES.map(a=>[a.key, a.name]), [FORMER, "Former AEs"]];
   if(!whoOpts.some(o=>o[0]===AX.who)) AX.who = "all";

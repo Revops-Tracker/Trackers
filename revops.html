@@ -414,6 +414,11 @@ section[data-tab][hidden],.ro-badge[hidden]{display:none!important}
 :is(#wfSec,#cstSec) .wf-fsel{margin:10px 4px 8px;padding-top:10px;border-top:1px solid var(--line);font-size:14px}
 :is(#wfSec,#cstSec) .wf-fsel small{display:block;margin-top:2px;font-size:12.5px;color:var(--muted)} :is(#wfSec,#cstSec) .wf-fsel small.warn{color:var(--behind)}
 :is(#wfSec,#cstSec) .wf-funcard .wf-list{padding:0 4px 10px}
+#cstSec .wf-handcard{padding:10px}
+#cstSec .wf-hand{display:flex;align-items:center;gap:16px;width:100%;padding:10px 12px;border:0;border-radius:10px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+#cstSec .wf-hand:hover{background:color-mix(in srgb,var(--fill) 5%,var(--panel))} #cstSec .wf-hand[aria-expanded="true"]{box-shadow:inset 0 0 0 2px var(--fill)}
+#cstSec .wf-handn{font-family:var(--display);font-weight:700;font-size:30px;line-height:1;min-width:56px;font-variant-numeric:tabular-nums}
+#cstSec .wf-handt b{display:block;font-size:15px} #cstSec .wf-handt small{display:block;margin-top:3px;font-size:13px;color:var(--muted)}
 :is(#wfSec,#cstSec) .wf-excard{padding:16px 18px}
 :is(#wfSec,#cstSec) .wf-exgrid{display:grid;grid-template-columns:190px minmax(0,1fr);gap:22px;align-items:center}
 :is(#wfSec,#cstSec) .wf-donut{width:190px;height:190px;display:block}
@@ -1931,7 +1936,7 @@ try{ boot(); }catch(e){ console.error("RTB Review Panel", e); }
 })();
 </script>
 <script src="revops-rtb.js?v=20261207c"></script>
-<script src="revops-cst.js?v=20261208a"></script>
+<script src="revops-cst.js?v=20261209a"></script>
 <script src="revops-trigger-review.js?v=20261201a"></script>
 <script src="revops-grokbot.js?v=20261209a"></script>
 <script>

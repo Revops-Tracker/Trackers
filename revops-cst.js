@@ -65,6 +65,7 @@ const add = (s,n) => { const d = s2d(s); d.setUTCDate(d.getUTCDate()+n); return 
 const lbl = s => s ? MON[+s.slice(5,7)-1]+" "+(+s.slice(8,10)) : "";
 const torNow = () => new Date().toLocaleDateString("en-CA", {timeZone:"America/Toronto"});
 const days = (a,b) => Math.round((s2d(b)-s2d(a))/864e5);
+const etDay = t => t ? new Intl.DateTimeFormat("en-CA", {timeZone:"America/Toronto"}).format(new Date(t)) : "";   // 12-09: Toronto date of a timestamp
 const TZF = new Intl.DateTimeFormat("en-US", {timeZone:"America/Toronto", hour12:false, year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", weekday:"short"});
 function tor(ms){ const o = {}; TZF.formatToParts(new Date(ms)).forEach(p=>o[p.type]=p.value); return {day:o.year+"-"+o.month+"-"+o.day, mins:(+o.hour%24)*60 + +o.minute}; }
 const OPEN = 9*60, CLOSE = 18*60;
@@ -136,6 +137,32 @@ function cohort(p){
     worked:act.filter(c=>c.touchMs), due:act.filter(c=>c.dueYet), fast:act.filter(c=>c.fast),
     intro:act.filter(c=>c.introOk), client:act.filter(c=>c.clientOk), booked:act.filter(c=>c.introOk || c.clientOk) };
 }
+/* ---------- 12-09: handed over this period = contacts verified (TVL digest) in the period, whatever week the visit was ---------- */
+function handedIn(p){
+  const by = new Map();
+  S.data.hits.forEach(x=>{
+    if(!x.tvl || x.tvl < p.start || x.tvl > p.end) return;
+    let c = by.get(x.dom);
+    if(!c){ c = {dom:x.dom, handed:x.tvl, first:x.d, last:x.d, streams:new Set(), touch:null, tby:null, ttype:null}; by.set(x.dom, c); }
+    x.streams.forEach(s=>c.streams.add(s));
+    if(x.tvl < c.handed) c.handed = x.tvl;
+    if(x.d < c.first) c.first = x.d; if(x.d > c.last) c.last = x.d;
+    if(x.touch && (!c.touch || x.touch < c.touch)){ c.touch = x.touch; c.tby = x.tby; c.ttype = x.ttype; }
+  });
+  const L = [...by.values()].filter(siteOk);
+  L.forEach(c=>{ c.lag = days(c.last, c.handed); c.after = !!(c.touch && etDay(c.touch) >= c.handed); });
+  return { L, old:L.filter(c=>c.last < p.start), worked:L.filter(c=>c.after), oldest:L.reduce((a, c)=>!a || c.first < a ? c.first : a, null),
+    slow:L.filter(c=>c.lag > 3) };
+}
+function listHandedHtml(list){
+  if(!list || !list.length) return '<div class="wf-list"><p class="wf-none">None</p></div>';
+  const L = list.slice().sort((a,b)=>a.handed<b.handed?1:a.handed>b.handed?-1:a.last<b.last?-1:a.last>b.last?1:a.dom<b.dom?-1:1), CAP = 500;
+  return '<div class="wf-list"><table class="wf-tbl small"><thead><tr><th>Company</th><th>Handed over</th><th>Website visit</th><th>Days waiting</th><th>Worked since handover</th></tr></thead><tbody>'+
+    L.slice(0, CAP).map(c=>'<tr><td>'+hsCo(c.dom)+'</td><td>'+lbl(c.handed)+'</td><td>'+(c.first===c.last ? lbl(c.last) : lbl(c.first)+' to '+lbl(c.last))+'</td>'+
+      '<td>'+(c.lag > 3 ? '<span class="warn">'+c.lag+'</span>' : c.lag)+'</td>'+
+      '<td>'+(c.after ? h(c.ttype)+' by '+h(c.tby||"?")+' · '+lbl(etDay(c.touch)) : '<span class="warn">not yet</span>')+'</td></tr>').join("")+
+    '</tbody></table>'+(L.length > CAP ? '<p class="wf-none">Showing the latest '+CAP+' of '+L.length.toLocaleString("en-US")+'.</p>' : '')+'</div>';
+}
 /* ---------- before the CST engine: every company the product identified that is CST's to work ---------- */
 function srcCohort(p){
   const by = new Map();
@@ -183,7 +210,7 @@ function render(){
   const P = periods(); S.idx = Math.min(Math.max(S.idx,0), P.length-1);
   const p = P[S.idx]; $("csPeriod").textContent = p.label;
   $("csPrev").disabled = S.idx >= P.length-1; $("csNext").disabled = S.idx <= 0;
-  const x = cohort(p), y = srcCohort(p);
+  const x = cohort(p), y = srcCohort(p), hd = handedIn(p);
   const med = median(x.worked.map(c=>c.biz));
   const fastBase = x.due.length, notChecked = x.notRoute.filter(c=>!BOOKED_STAGES.has(c.stage));   // not checked yet, or the lookup failed
   const tiles = [
@@ -247,6 +274,14 @@ function render(){
         '<span class="wf-flab">'+h(s.short)+'</span><span class="wf-fpct">'+(s.of!=null ? pct(s.n, s.of)+" of "+h(s.oft) : "all companies")+'</span></button>'; }).join("")+'</div>'+
     (fsel ? '<div class="wf-fsel"><b>'+h(fsel.l)+'</b>'+(fsel.sub ? '<small class="'+(fsel.warn ? "warn" : "")+'">'+h(fsel.sub)+'</small>' : "")+'</div>'+listHtml(fsel.list)
       : '<p class="wf-fhint">Click a column to see its companies.</p>')+'</div>';
+
+  // 12-09: handovers in the period, whatever week the visit was (a backlog release lands here, not in this week's funnel)
+  const hdHtml = '<div class="wf-card wf-handcard"><button type="button" class="wf-hand" data-step="handed" aria-expanded="'+(S.open==="handed")+'">'+
+      '<span class="wf-handn">'+num(hd.L.length)+'</span><span class="wf-handt"><b>Handed over to reps in this period</b>'+
+      '<small>Contacts verified (TVL) and sent to a rep, counted on the handover day, whatever week the website visit was.'+
+      (hd.L.length ? ' '+hd.old.length+' of them visited before this period'+(hd.oldest ? ' (oldest visit '+lbl(hd.oldest)+')' : '')+
+        ' · '+hd.slow.length+' waited more than 3 days for verification · '+hd.worked.length+' worked since the handover.' : '')+'</small></span></button>'+
+    (S.open==="handed" ? listHandedHtml(hd.L) : '')+'</div>';
 
   /* ---------- 3. excluded, and why: every company that didn't reach a rep, before or inside the engine ---------- */
   const R = [];   // {k, l, sub, L, src}
@@ -346,6 +381,7 @@ function render(){
     (notChecked.length > x.all.length/2 ? '<div class="wf-mark before"><b>Still filling in.</b> '+notChecked.length+' of '+x.all.length+' companies have not been looked up in HubSpot yet; the daily job works through the backlog (about 500 new companies a run).</div>' : '')+
     sec("flow", "From the website to the CST engine", y.reached.length+" of "+y.pros.length+" CST prospects reached the engine", flowHtml)+
     sec("engine", "Inside the CST engine: routed, verified, worked, booked", x.worked.length+" of "+x.act.length+" routable worked · "+x.booked.length+" booked", funHtml)+
+    sec("handed", "Handed over to reps in this period", hd.L.length+" handed"+(hd.old.length ? " · "+hd.old.length+" from earlier visits" : "")+" · "+hd.worked.length+" worked since", hdHtml)+
     sec("excluded", "Excluded, and why", famTot ? famLine : "nothing excluded", exHtml)+
     sec("reps", "Who is working the leads", repLine ? "first touches: "+repLine+(waiting.length ? " · "+waiting.length+" not worked yet" : "") : (waiting.length ? waiting.length+" routable, none worked yet" : "no rep touches yet"), repHtml)+
     sec("how", "How this is counted", "", foot);

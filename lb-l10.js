@@ -106,6 +106,9 @@
       </div>
     </div>
     <div class="table-wrap" id="axTable"></div>
+    <div class="ib-h" style="margin-top:22px">By show-up confirmation</div>
+    <div class="table-wrap" id="axByConf"></div>
+    <details class="how"><summary>How this is counted</summary><div>Every booked disco, split by how the lead confirmed they would show (deal flags in HubSpot, first match wins): <b>Confirmed on call with Sarah</b> (Sarah ran Mark Confirmed on her call; bookings from Nov 20, when she went live) → <b>Replied YES to a text</b> (Sarah's texts or the older reminder SMS) → <b>Clicked "I'll be there"</b> (thank-you or pre-call VSL page) → <b>No confirmation</b>. The flags are per deal, so a deal booked twice carries the same flag on both bookings. Same show-rate definitions as the rest of the page. Bookings whose slot has not come up yet are not in any rate. Click a number to see the deals.</div></details>
     <div class="sec-head" style="margin:26px 0 10px">
       <div class="ib-h" style="margin:0">Trend</div>
       <div class="ib-ctl">
@@ -386,6 +389,7 @@ const ppCol = c => PP.all || c.core;
 const L10 = {
   bd: {kind:"month", offset:0, rep:"all", rows:{}},
   ib: {kind:"month", offset:0, who:"all", rows:{}},
+  cf: {rows:{}},   // AEs view: by show-up confirmation
 };
 // a breakdown row = {key, name, pred, cls}; its predicate is registered so statsFor / openList can use it like a person
 function bkRow(sec, key, name, pred, cls){ const pk = "l10:"+sec+":"+key; PRED.set(pk, pred); const r = {key, pk, name, cls}; L10[sec].rows[key] = r; return r; }
@@ -467,6 +471,23 @@ function renderInboundBreakdown(){
   const allLeads = bkRow("ib", "allleads", "All inbound leads", r=>isInbLead(r) && (NOT_A_BDR.has(r.booker) || isBdrBooked(r)), "tot");
   document.getElementById("ibByPath").innerHTML = bkTable("ib", [...paths, allLeads], p);
 }
+/* AEs view: show-up by how the lead confirmed (12-10, Vianney: "only if she confirms"). Deal-level HubSpot flags via lb_auto_deal_attr. */
+const SARAH_LIVE = "2026-11-20";
+const CONF_ROWS = [["sarah","Confirmed on call with Sarah"],["yes","Replied YES to a text"],["page","Clicked \"I'll be there\" (page)"],["none","No confirmation"]];
+function confOf(r){
+  const a = attrOf(r.deal_id);
+  if(String(a.showup_confirmed_sara_call)==="true" && (r.booked_at||r.first_slot||"") >= SARAH_LIVE) return "sarah";
+  if(a.showup_confirmed_replied_yes==="Yes") return "yes";
+  if(a.showup_confirmed_thankyou_page==="Yes" || a.showup_confirmed_vsl_page==="Yes") return "page";
+  return "none";
+}
+function renderConfBreakdown(){
+  const box = document.getElementById("axByConf"); if(!box) return;
+  L10.cf.rows = {}; const p = gP();
+  const rows = CONF_ROWS.map(([k,n])=>bkRow("cf", k, n, r=>confOf(r)===k));
+  const all = bkRow("cf", "all", "All discos", ()=>true, "tot");
+  box.innerHTML = bkTable("cf", [...rows.filter(r=>{ const t = bkStats(r,p); return t.books.length || t.dueN || t.fall.length; }), all], p);
+}
 function renderL10(){
   if(!document.getElementById("bdSec")) return;
   gUI();
@@ -485,6 +506,11 @@ for(const sec of ["bd","ib"]){
   });
 }
 document.querySelectorAll("#ibWho button").forEach(b=>b.onclick=()=>{ L10.ib.who=b.dataset.w; renderInboundBreakdown(); });
+document.getElementById("axSec").addEventListener("click", e=>{
+  const c = e.target.closest("[data-bk]"); if(!c) return;
+  const [s2, key] = c.dataset.bk.split("|"); const r = L10[s2] && L10[s2].rows[key], col = BK_COLS[+c.dataset.bkc]; if(!r || !col) return;
+  openList(r.pk, "bdr", col.list, r.name+": "+col.label, gP());
+});
 document.getElementById("bdRep").onchange = e=>{ L10.bd.rep = e.target.value; renderBdrBreakdown(); };
 /* ---------- Sales L10: Deals tab (close rate per disco run, filtered + broken down by deal attributes) ---------- */
 // Cohort = deals whose disco was held in the period (one per deal); each is followed forward to design / close, whenever that happened.
@@ -1412,6 +1438,7 @@ function renderAEs(){
       const d = pp ? dl(v, axVal(c, r, pp), {pct:c.ratio, money:c.money, lower:["dq","ans","pns"].includes(c.id)}) : "";
       return `<td>${cell}${sub?`<small>${sub}</small>`:""}${d}</td>`;
     }).join("")}</tr>`).join("")}</tbody></table>`;
+  renderConfBreakdown();
   // trend controls
   const whoOpts = [["all","All AEs"], ...AES.map(a=>[a.key, a.name]), [FORMER, "Former AEs"]];
   if(!whoOpts.some(o=>o[0]===AX.who)) AX.who = "all";

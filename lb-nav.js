@@ -1,7 +1,10 @@
 /* Sales L10 navigation (2026-11-18): tabs named for the question you are asking, a line that says what you are looking at,
    a "find a number" box, and one place (To review) for things a person has to confirm.
    reporting.html only. Loaded after lb-l10.js. It reuses the scorecard (renderScorecard) with a different row set per tab (SC.only / SC.full / SC.relabel),
-   and leaves every other section (People, Deals, Trends, Old vs 3-call close) exactly as it was. */
+   and leaves every other section (People, Deals, Trends, Old vs 3-call close) exactly as it was.
+   2026-12-10 rework: 9 tabs in funnel order (Overview · Leads · Bookings · Show-up · Pipeline · Revenue · People · Over time · To review).
+   Calls merged into Bookings; Deals sits under Revenue; Trends + Old vs 3-call close = Over time; the show-up splits (confirmation,
+   booking lead time, booking call length) moved from People → AEs / Calls into Show-up. Old tab ids map via OLD. */
 (function(){
   if(window.JF_PAGE !== "reporting" || typeof l10Tab !== "function" || typeof SC === "undefined") return;
   const $ = id => document.getElementById(id);
@@ -9,27 +12,26 @@
 
   // which scorecard rows belong to which stage
   const ROWS = {
-    cs:["dials","connects","rate","conv","c2b"],
-    bk:["books","rtbl","rtb"],
+    bk:["dials","connects","rate","conv","c2b","books","rtbl","rtb"],
     su:["due","had","ns","ca","show","rec","first","firstAll","firstExT","cunk","dq"],
     pl:["des","b2d","r2d","dheld","diag","prop","con","arun","ans","ashow","pbook","prun","pns","pshow","slots","cps","sran","rps","cvd","cva","cvp"],
     rv:["won","cwd","crate","cvw","d2w","c2w"],
   };
+  // 2026-12-10: one tab per funnel stage, in funnel order; each stage tab holds every split of that stage. People = per person only.
   const TABS = [
-    {id:"ov",  label:"Overview",  kind:"sc", title:"Overview", desc:"The headline numbers for the whole sales process, one column per week or month. Click a group to see more rows, or open one of the stage tabs to go deeper."},
-    {id:"cs",  label:"Calls",     kind:"sc", rows:ROWS.cs, title:"Calls", relabel:{"Activity (Nooks)":"Calling activity (Nooks)"}, desc:"The phone work: dials, connects and conversations from Nooks, and above the table, how long the call that booked each meeting was against whether the prospect showed up."},
-    {id:"bk",  label:"Bookings",  kind:"sc", rows:ROWS.bk, title:"Bookings", relabel:{"Discovery calls":"Discovery calls booked"}, desc:"How many discovery calls get booked, and how many of them come from the RTB list or follow an RTB hit."},
-    {id:"su",  label:"Show-up",   kind:"sc", rows:ROWS.su, title:"Show-up", relabel:{"Discovery calls":"Did the prospect show up?"}, desc:"Of the calls that were booked, how many happened, who cancelled, how many were no-shows, and how many came back."},
+    {id:"ov",  label:"Overview",  kind:"sc", title:"Overview", desc:"The headline numbers for the whole sales process, one column per week or month. Click a group to see more rows, or open a stage tab to go deeper."},
+    {id:"ld",  label:"Leads",     kind:"o",  title:"Leads", desc:"What's coming in: every inbound lead since Jan 1, by traffic source, form or Meta ad: how many were MSPs, booked a call and closed, and any no BDR was sent."},
+    {id:"bk",  label:"Bookings",  kind:"sc", rows:ROWS.bk, title:"Bookings", relabel:{"Activity (Nooks)":"Calling activity (Nooks)","Discovery calls":"Discovery calls booked"}, desc:"Are we booking meetings? The phone work (dials, connects, conversations from Nooks) and the discovery calls it books, including how many come from the RTB list or follow an RTB hit."},
+    {id:"su",  label:"Show-up",   kind:"sc", rows:ROWS.su, title:"Show-up", relabel:{"Discovery calls":"Did the prospect show up?"}, desc:"Do they turn up? Of the calls that were booked, how many happened, who cancelled, how many were no-shows and how many came back. Below the table, split show-up by confirmation, booking lead time or booking call length."},
     {id:"pl",  label:"Pipeline",  kind:"sc", rows:ROWS.pl, title:"Pipeline", relabel:{"Pipeline":"After the discovery call","Conversion (from calls that ran)":"Stage to stage conversion"}, desc:"What happens after the discovery call: designs and audits, prop reviews, contracts, AE time, and how deals convert from one stage to the next."},
-    {id:"rv",  label:"Revenue",   kind:"sc", rows:ROWS.rv, title:"Revenue", relabel:{"Revenue":"Closed business"}, desc:"Deals closed won, the monthly revenue they bring, and close rates."},
-    {id:"pp",  label:"People",    kind:"o",  title:"People", desc:"One row per person or channel: each BDR, each AE, and each inbound channel."},
-    {id:"cl",  label:"Deals",     kind:"o",  title:"Deals", desc:"The deals behind the numbers. Filter by lead type, UTM or revenue band; see close rate by revenue band, why deals were DQ'd or lost, and how long deals take to close."},
-    {id:"ld",  label:"Leads",     kind:"o",  title:"Leads", desc:"Every inbound lead since Jan 1, by traffic source, form or Meta ad: how many were MSPs, booked a call and closed, and any no BDR was sent. Replaces the MSP Lead Tracker sheet."},
-    {id:"tr",  label:"Trends",    kind:"o",  title:"Trends", desc:"The same numbers as charts over time."},
-    {id:"cmp", label:"Old vs 3-call close", kind:"o", title:"Old vs 3-call close", desc:"The old sales process next to the new 3-call close."},
+    {id:"rv",  label:"Revenue",   kind:"sc", rows:ROWS.rv, title:"Revenue", relabel:{"Revenue":"Closed business"}, desc:"Do we close? Deals closed won, the monthly revenue they bring and close rates. Below the table, the deals behind them: close rate by lead type, UTM or revenue band, why deals were DQ'd or lost, and how long deals take to close."},
+    {id:"pp",  label:"People",    kind:"o",  title:"People", desc:"How is each person doing? One row per person or channel, across the whole funnel: each BDR, each AE and each inbound channel."},
+    {id:"ot",  label:"Over time", kind:"ot", title:"Over time", desc:"Is it getting better? The numbers as charts over time, or the old sales process next to the 3-call close."},
     {id:"rw",  label:"To review", kind:"rw", title:"To review", desc:"Things only a person can settle. Accepting a deal here writes to HubSpot; settling a cancel here changes the leaderboard."},
   ];
-  const OLD = {sc:"ov", bd:"pp", ib:"pp", ax:"pp"};
+  const OLD = {sc:"ov", bd:"pp", ib:"pp", ax:"pp", cs:"bk", cl:"rv", tr:"ot", cmp:"ot"};
+  const OT = {sub: (()=>{ try{ return localStorage.getItem("jf_l10_ot") || "tr"; }catch(e){ return "tr"; } })()};
+  const SU = {split: (()=>{ try{ return localStorage.getItem("jf_l10_su") || "cf"; }catch(e){ return "cf"; } })()};
   const orig = l10Tab;
   let cur = "ov";
 
@@ -50,6 +52,43 @@
   $("scSec").before(rw);
   // booking call length vs show-up lives under Bookings
   const bkx = document.createElement("div"); bkx.id = "bkExtra"; bkx.hidden = true; document.querySelector("#scSec .sec-head").after(bkx);   // call length panel sits right under the Calls heading
+  // Show-up: one "Split by" switch under the scorecard (confirmation / booking lead time / booking call length)
+  const sux = document.createElement("div"); sux.id = "suExtra"; sux.hidden = true;
+  sux.innerHTML = `<div class="sec-head" style="margin:6px 0 10px"><div class="ib-h" style="margin:0">Show-up split by</div>
+      <div class="seg" id="suSplit" role="group" aria-label="Split show-up by">
+        <button data-s="cf" aria-pressed="false">Confirmation</button>
+        <button data-s="lt" aria-pressed="false">Booking lead time</button>
+        <button data-s="ct" aria-pressed="false">Booking call length</button>
+      </div></div>
+    <div class="su-pane" data-s="cf"></div><div class="su-pane" data-s="lt"></div><div class="su-pane" data-s="ct"></div>`;
+  $("scSec").appendChild(sux);   // at the end of the stage section, after the scorecard and its notes
+  { const paneOf = k => sux.querySelector(`.su-pane[data-s="${k}"]`);
+    const conf = $("axByConf"), lead = $("axByLead");
+    if(conf){ const h = conf.previousElementSibling, d = conf.nextElementSibling;
+      [h, conf, d].forEach(el=>{ if(el) paneOf("cf").appendChild(el); }); if(h && h.classList.contains("ib-h")) h.remove(); }
+    if(lead){ const h = lead.previousElementSibling, d = lead.nextElementSibling;
+      [h, lead, d].forEach(el=>{ if(el) paneOf("lt").appendChild(el); });
+      const t = h && h.querySelector(".ib-h"); if(t) t.textContent = "Lead type"; }
+    paneOf("ct").appendChild(bkx); bkx.hidden = false;   // the booking call length panel (lb-calltime) mounts in #bkExtra
+    // the split tables left the AE section, so their numbers need their own click handler
+    sux.addEventListener("click", e=>{
+      const c = e.target.closest("[data-bk]"); if(!c) return;
+      const [s2, key] = c.dataset.bk.split("|"); const r = L10[s2] && L10[s2].rows[key], col = BK_COLS[+c.dataset.bkc]; if(!r || !col) return;
+      openList(r.pk, "bdr", col.list, r.name+": "+col.label, gP());
+    });
+  }
+  function suShow(){
+    sux.querySelectorAll("#suSplit button").forEach(b=>b.setAttribute("aria-pressed", String(b.dataset.s===SU.split)));
+    sux.querySelectorAll(".su-pane").forEach(p=>p.hidden = p.dataset.s!==SU.split);
+    if(SU.split==="cf" && typeof renderConfBreakdown==="function") renderConfBreakdown();
+    if(SU.split==="lt" && typeof renderLeadBreakdown==="function") renderLeadBreakdown();
+  }
+  sux.querySelectorAll("#suSplit button").forEach(b=>b.onclick = ()=>{ SU.split = b.dataset.s; try{ localStorage.setItem("jf_l10_su", SU.split); }catch(e){} suShow(); });
+  // Over time: charts or old vs 3-call close
+  const otb = document.createElement("div"); otb.id = "otBar"; otb.className = "pp-bar"; otb.hidden = true;
+  otb.innerHTML = `<div class="seg" id="otSeg" role="group" aria-label="Over time"><button data-o="tr" aria-pressed="false">Charts</button><button data-o="cmp" aria-pressed="false">Old vs 3-call close</button></div>`;
+  $("ppBar").before(otb);
+  otb.querySelectorAll("button").forEach(b=>b.onclick = ()=>{ OT.sub = b.dataset.o; try{ localStorage.setItem("jf_l10_ot", OT.sub); }catch(e){} go("ot"); });
   // who the numbers are for sits with the Sales process filter
   const who = $("scView").closest("label");
   if(who){ if(who.firstChild && who.firstChild.nodeType===3) who.firstChild.textContent = "Who "; who.classList.add("nn-who"); era.insertBefore(who, era.querySelector(".era-help")); }
@@ -79,16 +118,18 @@
   const tabOfRow = id => Object.keys(ROWS).find(k=>ROWS[k].includes(id));
   const IDX = []; const seen = new Set();
   (typeof SC_ROWS_ALL !== "undefined" ? SC_ROWS_ALL : []).forEach(m=>{ if(!m.id || !m.label || seen.has(m.label)) return; const t = tabOfRow(m.id); if(!t) return; seen.add(m.label); IDX.push({label:m.label, tab:t, row:m.label}); });
-  [["Call length vs show-up","cs","#ctPanel"],["Call length","cs","#ctPanel"],["Booking call length","cs","#ctPanel"],["Who cancelled (ours or theirs)","su",null],["Deals to review (ARR, DQ, closed lost)","rw",null],["Cancelled calls to settle","rw",null],
-   ["Close rate by revenue band","cl","#bnTables"],["Why deals were DQ'd or lost","cl","#dqTables"],["Time and calls to close","cl","#tcTiles"],
-   ["BDRs, one row per rep","pp",null],["AEs, one row per AE","pp",null],["Inbound channels","pp",null],["Charts over time","tr",null],["Inbound leads by traffic source","ld","#ldTbl"],["Leads by Meta ad / campaign","ld","#ldTbl"],["Missed inbound leads","ld","#ldTiles"],["Old vs 3-call close","cmp",null]]
-    .forEach(([label,tab,sel])=>IDX.push({label,tab,sel}));
+  [["Show-up by confirmation (Sarah, YES text, page)","su","#suExtra",{su:"cf"}],["Show-up by booking lead time","su","#suExtra",{su:"lt"}],["Call length vs show-up","su","#suExtra",{su:"ct"}],["Booking call length","su","#suExtra",{su:"ct"}],["Who cancelled (ours or theirs)","su",null],["Deals to review (ARR, DQ, closed lost)","rw",null],["Cancelled calls to settle","rw",null],
+   ["Close rate by revenue band","rv","#bnTables"],["Why deals were DQ'd or lost","rv","#dqTables"],["Time and calls to close","rv","#tcTiles"],["Close rate by lead type / UTM","rv","#clSec"],
+   ["BDRs, one row per rep","pp",null],["AEs, one row per AE","pp",null],["Inbound channels","pp",null],["Charts over time","ot",null,{ot:"tr"}],["Inbound leads by traffic source","ld","#ldTbl"],["Leads by Meta ad / campaign","ld","#ldTbl"],["Missed inbound leads","ld","#ldTiles"],["Old vs 3-call close","ot",null,{ot:"cmp"}]]
+    .forEach(([label,tab,sel,opt])=>IDX.push({label,tab,sel,opt}));
   $("nnList").innerHTML = IDX.map(x=>`<option value="${esc(x.label)}">${esc((TABS.find(t=>t.id===x.tab)||{}).label||"")}</option>`).join("");
   function flash(el, row){ if(!el) return; el.scrollIntoView({block:"center", behavior:"smooth"}); const c = row ? "nn-flash" : "nn-flash-box"; el.classList.add(c); setTimeout(()=>el.classList.remove(c), 2300); }
   function find(q){
     q = (q||"").trim().toLowerCase(); if(!q) return;
     const hit = IDX.find(x=>x.label.toLowerCase()===q) || IDX.find(x=>x.label.toLowerCase().startsWith(q)) || IDX.find(x=>x.label.toLowerCase().includes(q));
     if(!hit){ $("nnFind").setCustomValidity("Nothing called that. Try a word from a row name."); $("nnFind").reportValidity(); setTimeout(()=>$("nnFind").setCustomValidity(""), 1500); return; }
+    if(hit.opt && hit.opt.su){ SU.split = hit.opt.su; }
+    if(hit.opt && hit.opt.ot){ OT.sub = hit.opt.ot; }
     go(hit.tab);
     setTimeout(()=>{
       if(hit.row){ const r = [...document.querySelectorAll("#scTable tbody tr")].find(tr=>!tr.classList.contains("grp") && tr.firstElementChild.textContent.trim().startsWith(hit.row)); flash(r, true); }
@@ -128,10 +169,15 @@
     if(["bd","ib","ax"].includes(id)) return orig(id);
     const T = TABS.find(t=>t.id===id) || TABS[0];
     cur = T.id;
+    otb.hidden = T.kind!=="ot";
     if(T.kind==="sc"){
       SC.only = T.rows ? new Set(T.rows) : null; SC.full = !!T.rows; SC.relabel = T.relabel || null;
       rw.hidden = true; orig("sc");
       if(document.querySelector("#scTable table") && typeof renderScorecard==="function") renderScorecard();
+      if(T.id==="rv"){ const cl = $("clSec"); if(cl) cl.hidden = false; }   // the deals behind the revenue sit under its table
+    } else if(T.kind==="ot"){
+      rw.hidden = true; orig(OT.sub==="cmp" ? "cmp" : "tr");
+      otb.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed", String(b.dataset.o===OT.sub)));
     } else if(T.kind==="rw"){
       orig("sc"); document.querySelectorAll("section[data-tab]").forEach(s=>s.hidden = true); rw.hidden = false;
       const pb = $("ppBar"); if(pb) pb.hidden = true;
@@ -140,11 +186,12 @@
     try{ localStorage.setItem("jf_l10_tab", cur); }catch(e){}
     const h2 = document.querySelector("#scSec .sec-head h2"); if(h2 && T.kind==="sc") h2.textContent = T.title;
     $("nnDesc").textContent = T.desc;
-    bkx.hidden = cur!=="cs";
+    sux.hidden = cur!=="su"; if(cur==="su") suShow();
     era.hidden = tm.hidden = T.kind==="rw";   // the filters do not apply to the review list
     if(who) who.hidden = T.kind!=="sc";
     // hints under the time bar used the old tab ids
-    ["ov","cs","bk","su","pl","rv"].forEach(k=>{ if(typeof G_HINT!=="undefined") G_HINT[k] = G_HINT.sc; });
+    ["ov","bk","su","pl","rv"].forEach(k=>{ if(typeof G_HINT!=="undefined") G_HINT[k] = G_HINT.sc; });
+    if(typeof G_HINT!=="undefined") G_HINT.ot = OT.sub==="cmp" ? (G_HINT.cmp||"") : (G_HINT.tr||"");
     if(typeof G_HINT!=="undefined"){ G_HINT.rw = ""; }
     if(typeof gUI==="function") gUI();
     scopeNow(); badge();

@@ -114,7 +114,7 @@ function cohort(p){
     c.hits++; x.streams.forEach(s=>c.streams.add(s));
     c.high = c.high || x.high; c.vc = c.vc || x.vc; c.email = c.email || x.email;
     if(!c.touch && x.touch){ c.touch = x.touch; c.ttype = x.ttype; c.tby = x.tby; }
-    ["intro","client","tvl","queued"].forEach(k=>{ if(x[k] && (!c[k] || x[k] < c[k])) c[k] = x[k]; });
+    ["intro","client","tvl","handed","queued"].forEach(k=>{ if(x[k] && (!c[k] || x[k] < c[k])) c[k] = x[k]; });
     if(!c.leftAs && x.leftAs) c.leftAs = x.leftAs;
   });
   const all = [...by.values()].filter(siteOk), now = Date.now();
@@ -141,11 +141,11 @@ function cohort(p){
 function handedIn(p){
   const by = new Map();
   S.data.hits.forEach(x=>{
-    if(!x.tvl || x.tvl < p.start || x.tvl > p.end) return;
+    if(!x.handed || x.handed < p.start || x.handed > p.end) return;
     let c = by.get(x.dom);
-    if(!c){ c = {dom:x.dom, handed:x.tvl, first:x.d, last:x.d, streams:new Set(), touch:null, tby:null, ttype:null}; by.set(x.dom, c); }
+    if(!c){ c = {dom:x.dom, handed:x.handed, first:x.d, last:x.d, streams:new Set(), touch:null, tby:null, ttype:null}; by.set(x.dom, c); }
     x.streams.forEach(s=>c.streams.add(s));
-    if(x.tvl < c.handed) c.handed = x.tvl;
+    if(x.handed < c.handed) c.handed = x.handed;
     if(x.d < c.first) c.first = x.d; if(x.d > c.last) c.last = x.d;
     if(x.touch && (!c.touch || x.touch < c.touch)){ c.touch = x.touch; c.tby = x.tby; c.ttype = x.ttype; }
   });
@@ -252,8 +252,8 @@ function render(){
       sub:Object.keys(STREAM).map(k=>{ const n = x.all.filter(c=>c.streams.has(k)).length; return n ? STREAM[k]+" "+n : ""; }).filter(Boolean).join(" · ")},
     {k:"act",    short:"Routable to a rep", n:x.act.length, of:x.all.length, oft:"logged", list:x.act, l:"Routable to a rep",
       sub:(x.all.length-x.act.length)+" not routable: already booked or won, excluded by the engine, or not checked yet (see Excluded, and why)"+(x.noIcp.length ? " · "+x.noIcp.length+" routed without a contact (title not ICP)" : "")},
-    {k:"tvl",    short:"Contacts verified (TVL)", n:x.tvl.length, of:x.act.length, oft:"routable", list:x.tvl, l:"Contacts verified (TVL) and handed over",
-      sub:x.queued.length ? x.queued.length+" queued for TVL, not verified yet" : "TVL digest (cst-tvl-digest) after the hit"},
+    {k:"tvl",    short:"Contacts verified (TVL)", n:x.tvl.length, of:x.act.length, oft:"routable", list:x.tvl, l:"Contacts verified (TVL)",
+      sub:[x.tvl.filter(c=>!c.handed).length ? x.tvl.filter(c=>!c.handed).length+" verified but not sent to the rep yet" : "", x.queued.length ? x.queued.length+" queued for TVL, not verified yet" : ""].filter(Boolean).join(" · ") || "TVL Done after the hit"},
     {k:"worked", short:"Worked by a rep", n:x.worked.length, of:x.act.length, oft:"routable", list:x.worked, l:"Worked (call, email or meeting after the hit)",
       sub:(x.act.length-x.worked.length)+" with no touch yet", warn:x.act.length-x.worked.length},
     {k:"fast",   short:"Worked within 1 business day", n:x.fast.length, of:fastBase, oft:"due", list:x.fast, l:"Worked within 1 business day",
@@ -426,7 +426,7 @@ async function load(){
     const cid = new Map();
     const hits = (j.hits||[]).map(([d, dom, srcs, high, vc, email, at, stage, bl, touch, ttype, tby, intro, client, tvl, queued, leftAs, leftD, co])=>{
       if(co && !cid.has(dom)) cid.set(dom, String(co));
-      return {d, dom, streams:new Set(String(srcs||"").split(",").filter(Boolean)), high, vc, email, at, stage, bl, touch, ttype, tby, intro, client, tvl, queued, leftAs, leftD}; });
+      return {d, dom, streams:new Set(String(srcs||"").split(",").filter(Boolean)), high, vc, email, at, stage, bl, touch, ttype, tby, intro, client, tvl:tvl || (leftAs==="Done" && leftD ? leftD : null), handed:tvl, queued, leftAs, leftD}; });
     const src = (j.src||[]).map(([d, site, dom, s, f, gate, emp])=>({d, site, dom, srcs:String(s||"").split(",").filter(Boolean), f:+f||0, gate:gate||"", emp:+emp||0}));
     const ex = new Map();
     (j.excl||[]).forEach(([d, dom, reason, detail, stream])=>{ (ex.get(dom) || ex.set(dom, []).get(dom)).push({d, reason, detail, stream}); });

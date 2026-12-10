@@ -159,7 +159,7 @@
     <div class="sec-head" style="margin:22px 0 8px"><div class="ib-h" style="margin:0">By lead source (first touch)</div>
       <label class="ib-pick">Rep <select id="bdRep"></select></label></div>
     <div class="table-wrap" id="bdBySource"></div>
-    <details class="how"><summary>How this is counted</summary><div>Every call a BDR booked (current BDRs and former BDRs), whatever the lead source. <b>Lead source</b> = the deal's first-touch UTM: cold call, RTB hit, or an inbound channel (an inbound lead a BDR converted). Pick a rep to see their sources. Inbound leads a BDR booked also appear in the Inbound section below, under "Booked by BDRs". Click any number to see the deals.</div></details>
+    <details class="how"><summary>How this is counted</summary><div>Every call a BDR booked (current BDRs, CloseBot and former BDRs), whatever the lead source. <b>CloseBot</b> (the AI that books inbound leads by chat / SMS) counts as its own BDR here; <b>Inbound (lead booked themselves)</b> is only leads who booked with no one's help. <b>Lead source</b> = the deal's first-touch UTM: cold call, RTB hit, or an inbound channel (an inbound lead a BDR converted). Pick a rep to see their sources. Inbound leads a BDR booked also appear in the Inbound section below, under "Booked by BDRs". Click any number to see the deals.</div></details>
   </section>
 
   <section id="ibSec" class="l10-sec" data-tab="ib" hidden>
@@ -168,8 +168,8 @@
       <div class="ib-ctl">
         <div class="seg" id="ibWho" role="group" aria-label="Booked by">
           <button data-w="all" aria-pressed="true">All inbound leads</button>
-          <button data-w="self" aria-pressed="false">Lead / CloseBot</button>
-          <button data-w="bdr" aria-pressed="false">Booked by BDRs</button>
+          <button data-w="self" aria-pressed="false">Lead booked themselves</button>
+          <button data-w="bdr" aria-pressed="false">Booked by BDRs / CloseBot</button>
         </div>
         <div class="seg" id="ibKind" role="group" aria-label="Period">
           <button data-k="week" aria-pressed="false">Week</button>
@@ -367,6 +367,9 @@ document.querySelectorAll("#eraSeg button").forEach(b=>b.onclick=()=>{
 /* ---------- Sales L10: BDR + Inbound breakdowns (same table engine) ---------- */
 const RTB_UTM = "Inbound - RTB Hit";
 const isBdrBooked = r => !!r.booker && !NOT_A_BDR.has(r.booker) && !CUR_AE.has(r.booker);
+// 12-10 (Vianney): on the Sales L10 People views CloseBot is its own BDR, not lumped in with leads who booked themselves
+const CB_BOOKER = "CloseBot AI";
+const isBdrOrCB = r => isBdrBooked(r) || r.booker===CB_BOOKER;
 const isInbLead = r => NOT_A_BDR.has(r.booker) || (/^Inbound - /.test(r.utm||"") && r.utm!==RTB_UTM);   // RTB hit = outbound
 const repOf = r => CUR_BDR.has(r.booker) ? r.booker : FORMER;
 const srcName = u => u===NO_UTM ? "No UTM" : u.replace(/^(Inbound|Outbound) - /,"");
@@ -444,11 +447,12 @@ function bkPeriodUI(sec){
 function renderBdrBreakdown(){
   const st = L10.bd; st.rows = {};
   const p = bkPeriodUI("bd");
-  const team = bkRow("bd", "team", "BDR team", isBdrBooked, "tot");
+  const team = bkRow("bd", "team", "BDR team (incl. CloseBot)", isBdrOrCB, "tot");
   const reps = [...BDRS.map(b=>bkRow("bd", b.key, b.name, r=>isBdrBooked(r) && r.booker===b.key)),
+                bkRow("bd", "cb", "CloseBot", r=>r.booker===CB_BOOKER),
                 bkRow("bd", "former", "Former BDRs", r=>isBdrBooked(r) && !CUR_BDR.has(r.booker))];
   const shown = reps.filter(r=>r.key!=="former" || formerHasData(bkStats(r,p)));
-  const inb = bkRow("bd", "inb", "Inbound (lead / CloseBot)", r=>NOT_A_BDR.has(r.booker), "bench");
+  const inb = bkRow("bd", "inb", "Inbound (lead booked themselves)", r=>r.booker==="Inbound", "bench");
   document.getElementById("bdTiles").innerHTML = bkTiles("bd", team, inb, "Inbound", p);
   document.getElementById("bdByRep").innerHTML = bkTable("bd", [...shown, team, inb], p);
   // rep picker (keeps the choice while it is still on the list)
@@ -465,8 +469,8 @@ function renderInboundBreakdown(){
   const st = L10.ib; st.rows = {};
   const p = bkPeriodUI("ib");
   document.querySelectorAll("#ibWho button").forEach(b=>b.setAttribute("aria-pressed", b.dataset.w===st.who));
-  const whoOk = st.who==="self" ? (r=>NOT_A_BDR.has(r.booker)) : st.who==="bdr" ? isBdrBooked : (r=>NOT_A_BDR.has(r.booker) || isBdrBooked(r));
-  const whoName = {all:"All inbound leads", self:"Inbound: lead / CloseBot", bdr:"Inbound leads booked by BDRs"}[st.who];
+  const whoOk = st.who==="self" ? (r=>r.booker==="Inbound") : st.who==="bdr" ? isBdrOrCB : (r=>NOT_A_BDR.has(r.booker) || isBdrBooked(r));
+  const whoName = {all:"All inbound leads", self:"Inbound: lead booked themselves", bdr:"Inbound leads booked by BDRs / CloseBot"}[st.who];
   const base = r => isInbLead(r) && whoOk(r);
   const all = bkRow("ib", "all", whoName, base, "tot");
   const out = bkRow("ib", "out", "Outbound calls (for comparison)", r=>isBdrBooked(r) && !isInbLead(r), "bench");
@@ -476,7 +480,7 @@ function renderInboundBreakdown(){
     bkRow("ib", "ch:"+u, srcName(u), r=>base(r) && utmOf(r)===u)]);
   document.getElementById("ibByChannel").innerHTML = bkTable("ib", ch.length ? [...ch, all, out] : [], p);
   const paths = [bkRow("ib", "self", "Lead booked themselves", r=>isInbLead(r) && r.booker==="Inbound"),
-                 bkRow("ib", "cb", "CloseBot", r=>isInbLead(r) && r.booker==="CloseBot AI"),
+                 bkRow("ib", "cb", "Booked by CloseBot", r=>isInbLead(r) && r.booker===CB_BOOKER),
                  ...BDRS.map(b=>bkRow("ib", "p:"+b.key, "Booked by "+b.name.split(" ")[0], r=>isInbLead(r) && r.booker===b.key)),
                  bkRow("ib", "p:former", "Booked by former BDRs", r=>isInbLead(r) && isBdrBooked(r) && !CUR_BDR.has(r.booker))]
     .filter(r=>r.key!=="p:former" || formerHasData(bkStats(r,p)));
@@ -704,7 +708,7 @@ function clOptions(sel, values, cnt, cur, anyLabel){
   sel.innerHTML = `<option value="">${anyLabel||"Any"}</option>` + values.map(v=>`<option value="${esc(v)}"${v===cur?" selected":""}>${esc(clName(v))} (${cnt[v]||0})</option>`).join("");
 }
 /* ---------- revenue band panel (2026-11-16, Vianney: closes + close rate by band, always visible) ---------- */
-// Closes = closed won with a close date in the period (like the Scorecard). Close rate (simple) = those closes / discos run
+// Closes = closed won with a close date in the period (like the Scorecard). Disco run → close (simple) = those closes / discos run
 // in the same period; Close rate (by call) = of the discos run in the period, how many have closed since. Band = the picker above.
 const BN = {rows:{}, s1:{col:"", dir:1}, s2:{col:"", dir:1}};
 function clClosesIn(p){
@@ -723,7 +727,7 @@ const BN_T1 = [
 const BN_T2 = [
   {k:"n", label:"Discos run", f:t=>fmt(t.n), v:t=>t.n, open:"r"},
   {k:"w", label:"Closes", f:t=>fmt(t.w), v:t=>t.w, open:"c"},
-  {k:"rate", label:"Close rate (simple)", f:t=>pctS(t.rate), v:t=>t.rate, open:"c", sub:t=>t.n ? t.w+" ÷ "+t.n : ""},
+  {k:"rate", label:"Disco run → close (simple)", f:t=>pctS(t.rate), v:t=>t.rate, open:"c", sub:t=>t.n ? t.w+" ÷ "+t.n : ""},
   {k:"cvw", label:"Close rate (by call)", f:t=>pctS(t.cvw), v:t=>t.cvw, open:"rw", sub:t=>t.n ? t.rw.length+" of "+t.n : ""},
   {k:"mpr", label:"MRR per disco run", f:t=>t.mpr==null ? "–" : fmt(t.mpr,true), v:t=>t.mpr, open:"c"},
 ];
@@ -751,7 +755,7 @@ function bandPanel(runs, closes){
   const verified = runs.filter(x=>jfBand(x.a)).length, verC = closes.filter(x=>jfBand(x.a)).length;
   document.getElementById("bnNote").innerHTML = `Band = <b>${esc({best:"Best known", jf:"JF verified", self:"Self-claimed"}[CL.band]||"Best known")}</b> (picker above). `
     + `JF verified on ${fmt(verified)} of ${fmt(runs.length)} discos run and ${fmt(verC)} of ${fmt(closes.length)} closes; the rest fall back to self-claimed. `
-    + `Closes = closed won with a close date in the period. <b>Close rate (simple)</b> = those closes ÷ discos run in the same period (same as the Scorecard). <b>Close rate (by call)</b> = of the discos run in the period, how many have closed since. Click any number to see the deals.`;
+    + `Closes = closed won with a close date in the period. <b>Disco run → close (simple)</b> = those closes ÷ discos run in the same period (same as the Scorecard). <b>Close rate (by call)</b> = of the discos run in the period, how many have closed since. Click any number to see the deals.`;
   return table("t1", BN_T1, BN.s1, base.filter(k=>gC.has(k)), "Closes by revenue band")
     + table("t2", BN_T2, BN.s2, base, "Close rate by revenue band");
 }
@@ -1088,7 +1092,7 @@ const SC_ROWS_ALL = [
   {grp:"Revenue"},
   {id:"won", core:true,      label:"Closed won", core:true, tip:"Deals closed won, by close date",            f:t=>t.won.length, list:"won"},
   {id:"cwd", core:true,      label:"MRR closed", core:true, tip:"Closed-won MRR (USD/month), by close date",            money:true, f:t=>t.cwd, list:"won"},
-  {id:"crate", core:true,    label:"Close rate (simple)", core:true, tip:"Closes this period ÷ discovery calls run this period. Both numbers are on this page (Closed won and Runs had), so it is easy to check. The closes can come from calls run in earlier periods: a deal discovered in September that closes in October counts as an October close. Use it for a quick month-to-month read; a busy or slow month can move it more than real performance does.", ratio:true, f:t=>t.had.length?t.won.length/t.had.length:null, list:"won", sub:t=>t.had.length?t.won.length+" closes ÷ "+t.had.length+" discos run":""},
+  {id:"crate", core:true,    label:"Disco run → close (simple)", core:true, tip:"Disco run → close: closes this period ÷ discovery calls run this period. Both numbers are on this page (Closed won and Runs had), so it is easy to check. The closes can come from calls run in earlier periods: a deal discovered in September that closes in October counts as an October close. Use it for a quick month-to-month read; a busy or slow month can move it more than real performance does.", ratio:true, f:t=>t.had.length?t.won.length/t.had.length:null, list:"won", sub:t=>t.had.length?t.won.length+" closes ÷ "+t.had.length+" discos run":""},
   {id:"cvw", core:true,      label:"Close rate (by call)", core:true, tip:"Takes the discovery calls run this period and follows each deal forward: how many of them have closed since, whenever that happened. A September disco that closes in October counts in September here. This is the true conversion of each period's calls. Recent periods start low and keep rising as their deals close, so judge the latest month or two with care.", ratio:true, f:t=>t.cvD.length?t.cvDw.length/t.cvD.length:null, list:"cvw", sub:t=>t.cvD.length?t.cvDw.length+" of "+t.cvD.length+" discos closed so far":""},
   {id:"d2w",      label:"Design → close", tip:"Closes ÷ designs",        ratio:true, f:t=>t.des.length?t.won.length/t.des.length:null, list:"won", era:"old"},
   {id:"c2w",      label:"Contract → close", tip:"Closes ÷ contracts",      ratio:true, f:t=>t.con.length?t.won.length/t.con.length:null, list:"won", era:"old"},
@@ -1441,7 +1445,7 @@ const AX_COLS_ALL = [
   {id:"prun", core:true,  label:"Prop reviews run", f:t=>t.prun.length, list:"prun"},
   {id:"pns",   label:"Prop review no-shows", f:t=>t.pns.length, list:"pns"},
   {id:"won", core:true,   label:"Closes",          f:t=>t.won.length, list:"won"},
-  {id:"crate", core:true, label:"Close rate (simple)", ratio:true, f:t=>t.had.length?t.won.length/t.had.length:null, list:"won", sub:t=>t.had.length?t.won.length+" ÷ "+t.had.length+" runs":""},
+  {id:"crate", core:true, label:"Disco run → close (simple)", ratio:true, f:t=>t.had.length?t.won.length/t.had.length:null, list:"won", sub:t=>t.had.length?t.won.length+" ÷ "+t.had.length+" runs":""},
   {id:"cvw", core:true, label:"Close rate (by call)", ratio:true, f:t=>t.cvD.length?t.cvDw.length/t.cvD.length:null, list:"cvw", sub:t=>t.cvD.length?t.cvDw.length+" of "+t.cvD.length:""},
   {id:"d2w",   label:"Design → close",  ratio:true, f:t=>t.des.length?t.won.length/t.des.length:null, list:"won", era:"old"},
   {id:"cvd", label:"Disco → Design/Audit", ratio:true, f:t=>t.cvD.length?t.cvDn.length/t.cvD.length:null, list:"cvd", sub:t=>t.cvD.length?t.cvDn.length+" of "+t.cvD.length:"", era:"new"},

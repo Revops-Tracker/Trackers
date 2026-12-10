@@ -165,6 +165,23 @@
   .rtbp-row a { color: var(--accent); text-decoration: none; }
   .rtbp-row a:hover { text-decoration: underline; }
   .rtbp-row .ct { display: block; margin-bottom: 4px; }
+  /* 12-10 rep screen: header + tabs + compact RTB lines */
+  .rtabs { display: flex; gap: 8px; flex-wrap: wrap; margin: -4px 0 18px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .pane { display: none; } .pane.on { display: block; }
+  .rtbf { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 12px; } .rtbf b { margin-left: 4px; }
+  .rtbc-hd, .rtbc > summary { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 0.9fr); gap: 12px; align-items: start; }
+  .rtbc-hd { padding: 0 8px 6px; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 600; }
+  .rtbc { border-top: 1px solid var(--line); }
+  .rtbc > summary { list-style: none; cursor: pointer; padding: 9px 8px; font-size: 14px; border-radius: 8px; }
+  .rtbc > summary::-webkit-details-marker { display: none; }
+  .rtbc > summary:hover { background: var(--accent-soft); }
+  .rtbc[open] > summary { background: var(--accent-soft); }
+  .rtbc small, .rtbtop small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 1px; }
+  .rtbc-body { padding: 0 8px 8px; } .rtbc-body .rtbp-row { border-top: 0; }
+  .rtbtop-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  .rtbtop-row:first-child { border-top: 0; }
+  .rtbtop a, .rtabs + * a { color: var(--accent); text-decoration: none; }
+  @media (max-width: 840px) { .rtbc-hd { display: none; } .rtbc > summary { grid-template-columns: 1fr 1fr; } }
   .rtbp-tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--ink); }
   .rtbp-tag.late { background: #FBE3E0; color: #8B1F14; }
   .rtbp-tag.ok { background: #DDF3E4; color: #17602F; }
@@ -201,6 +218,22 @@
   var active = 'summary';
   try { active = sessionStorage.getItem('bdr-active-tab') || 'summary'; } catch (err) {}
   function remember(id) { try { sessionStorage.setItem('bdr-active-tab', id); } catch (err) {} }
+  // 12-10: tabs inside a rep's screen; remembered per browser; #<first name>/<tab> links straight to one
+  var RTABS = [['today', 'Today'], ['rtb', 'RTB leads'], ['month', 'My month'], ['lists', 'Lists & planner'], ['settings', 'Settings']];
+  var rtab = 'today', rtabHash = null;
+  try { rtab = localStorage.getItem('bdr-rep-tab') || 'today'; } catch (err) {}
+  (function () { var m = /^#([a-z]+)(?:\/([a-z]+))?$/i.exec(location.hash || ''); if (m) rtabHash = [m[1].toLowerCase(), (m[2] || '').toLowerCase()]; })();
+  function rtabGo(t, quiet) {
+    if (!RTABS.some(function (x) { return x[0] === t; })) t = 'today';
+    rtab = t;
+    try { localStorage.setItem('bdr-rep-tab', t); } catch (err) {}
+    document.querySelectorAll('#view [data-rtab]').forEach(function (b) { var on = b.getAttribute('data-rtab') === t; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
+    document.querySelectorAll('#view .pane').forEach(function (p) { p.classList.toggle('on', p.getAttribute('data-pane') === t); });
+    if (active !== 'summary' && active !== 'history') {
+      try { history.replaceState(null, '', '#' + String(active).split(' ')[0].toLowerCase() + '/' + t); } catch (err) {}
+    }
+    if (!quiet) window.scrollTo({ top: 0 });
+  }
 
   // Connect outcomes — JF disposition codes (SOP 4a). Discovery Booked is the `booked` field.
   //   rate  — carries a % of connects (every code that comes out of the connects does)
@@ -809,19 +842,17 @@
       + '</p></div>';
 
     v.innerHTML =
-      "<div class='statusbar'>"
-      + "<div class='stat'><div class='k'>Status</div><div class='v'><span class='pill " + (c.onPace ? "good'>On pace" : "bad'>Behind") + '</span></div></div>'
+      // 12-10 (Vianney: rep screens too long): 4-number header + tabs; every card still renders, the tabs only show/hide panes
+      "<div class='statusbar rhead'>"
+      + "<div class='stat'><div class='k'>Status</div><div class='v'><span class='pill " + (c.onPace ? "good'>On pace" : "bad'>Behind") + '</span></div>'
+        + "<div class='sub'>" + (c.onPace ? 'meetings on track for the month' : f1(c.behind) + ' meetings behind &middot; ' + f0(c.dialDebt) + ' dials of debt') + '</div></div>'
       + "<div class='stat'><div class='k'>Today's commitment</div>" + commitStat + '</div>'
-      + "<div class='stat'><div class='k'>Meetings MTD</div><div class='v'>" + f1(c.booked) + " <span style='font-size:15px;color:var(--muted)'>of " + f0(c.target) + '</span></div></div>'
-      + "<div class='stat'><div class='k'>Intro calls MTD</div><div class='v'>" + f0(c.intro) + '</div>'
-        + "<div class='sub'>today: " + (todayEntry && has(todayEntry.intro_booked) ? f0(todayEntry.intro_booked) : 'not logged yet') + '</div></div>'
-      + "<div class='stat'><div class='k'>Meetings behind</div><div class='v' style='color:var(--" + (c.onPace ? 'good' : 'bad') + ")'>" + f1(c.behind) + '</div></div>'
-      + "<div class='stat'><div class='k'>Dial debt</div><div class='v' style='color:var(--" + (c.onPace ? 'good' : 'bad') + ")'>" + f0(c.dialDebt) + '</div></div>'
-      + "<div class='stat'><div class='k'>Standard dials/day</div><div class='v'>" + f0(c.stdDialsDay) + '</div>'
-        + (c.floored ? "<div class='sub'>" + f0(DIAL_FLOOR) + ' floor</div>' : '') + '</div>'
+      + "<div class='stat'><div class='k'>Meetings this month</div><div class='v'>" + f1(c.booked) + " <span style='font-size:15px;color:var(--muted)'>of " + f0(c.target) + '</span></div>'
+        + "<div class='sub'>intro calls: " + f0(c.intro) + ' &middot; ' + f0(c.mw.remaining) + ' working days left</div></div>'
+      + "<div class='stat'><div class='k'>RTB leads, no call yet</div><div class='v' id='rh-rtb'>&hellip;</div><div class='sub' id='rh-rtb-sub'>loading</div></div>"
       + '</div>'
-      + "<div class='cols'><div>"
-
+      + "<nav class='rtabs' role='tablist' aria-label='Your screen'>" + RTABS.map(function (t) { return "<button type='button' role='tab' class='tab' data-rtab='" + t[0] + "'>" + t[1] + '</button>'; }).join('') + '</nav>'
+      + "<section class='pane' data-pane='today'><div class='cols'><div>"
       + commitCard
 
       + "<div class='card'><h2>Log a day &mdash; straight from Nooks</h2>"
@@ -840,6 +871,8 @@
       + "<div class='recon' id='e-recon'></div>"
       + "<div class='row' style='justify-content:flex-end'><button class='btn' id='e-save'>Save day</button></div>"
       + "<p class='hint'>Dials, connects, conversations and meetings come straight off your Nooks dialing report &mdash; conversations use the 30-second threshold. The outcome boxes split those connects the way you dispositioned them in HubSpot. <strong>MR</strong> sits outside the split &mdash; a rebooked meeting is not a new discovery booked, we just count them. Do Not Contact and Wrong Number are not tracked. Backfill any day: pick a past date or click a row in the month log. Re-saving a date overwrites it.</p></div>"
+      + "</div><div id='rtbTop'></div></div></section>"
+      + "<section class='pane' data-pane='settings'><div class='cols'><div>"
 
       + "<div class='card'><h2>Your rates &mdash; you set these</h2>"
       + rateRow('Connect rate**', 'r-d2c', s.rate_d2c || 10, lg.d2c)
@@ -848,16 +881,15 @@
       + "<div class='row'><span><strong>Dials per booked call</strong></span><span class='ratebig' style='color:var(--accent)'>" + f0(c.rates.dialsPerBooking) + '</span></div>'
       + "<p class='hint'>** Connect rate = connects &divide; dials &middot; Conversation rate = conversations &divide; connects &middot; Booking rate = meetings booked &divide; conversations.</p>"
       + "<p class='hint'>All your shortfall math runs off these three numbers &mdash; yours, not a team average. &ldquo;Your log&rdquo; shows what your logged history works out to, so you can true them up over time.</p></div>"
+      + "</div><div>"
 
       + "<div class='card'><h2>Month setup</h2>"
       + "<div class='row'><label for='t-target'>Monthly meetings target</label><input type='number' min='1' step='1' id='t-target' value='" + c.target + "'></div>"
       + "<div class='row'><span>Daily meetings target</span><span class='ratebig'>" + f1(c.dailyBookTarget) + '</span></div>'
       + "<div class='row'><span>Working days left</span><span class='ratebig'>" + f0(c.mw.remaining) + ' of ' + f0(c.mw.total) + '</span></div></div>'
 
-      + "</div><div>"
-
-      + gapCard
-      + mixCard
+      + "</div></div></section>"
+      + "<section class='pane' data-pane='month'><div class='cols'><div>" + gapCard + "</div><div>" + mixCard + "</div></div><div style='margin-top:20px'>"
 
       + "<div class='card'><h2>This month's log &mdash; every working day</h2><div class='tablewrap'><table>"
       + "<thead><tr><th>Date</th><th>Commit</th><th>Intro calls</th><th>Dials</th><th>Connects</th><th>Convos</th><th>Meetings</th>"
@@ -867,7 +899,7 @@
       + '</tbody></table></div>'
       + "<p class='hint'>Commit is what you promised that morning &mdash; green when the day's dials met it, red when they did not. Click any row to load that day into the form, including empty ones to backfill.</p></div>"
 
-      + '</div></div>';
+      + "</div></section><section class='pane' data-pane='rtb' id='paneRtb'></section><section class='pane' data-pane='lists' id='paneLists'></section>";
 
     // ---- reconciliation: do the outcomes account for the connects? -------
     function recon() {
@@ -907,6 +939,7 @@
 
     v.querySelectorAll('tr.clickable').forEach(function (tr) {
       tr.onclick = function () {
+        rtabGo('today');
         document.getElementById('e-date').value = tr.dataset.date;
         fillForm(tr.dataset.date);
         document.getElementById('e-dials').focus();
@@ -1415,6 +1448,36 @@
         .catch(function (err) { rtbErr = 'Unsnooze failed: ' + err.message; render(); });
     }
   }
+  var rtbF = 'nocall';
+  // best person to call: C-level/owner (tier 1) first, then tier 2, then the rest
+  function rtbBest(l) { var c = (l.contacts || []).slice().sort(function (a, b) { var ta = a.tier || 9, tb = b.tier || 9; return ta - tb; }); return c[0] || null; }
+  function rtbMine(who) { var f = function (n) { return String(n || '').split(' ')[0].toLowerCase(); }; return ((rtb && rtb.leads) || []).filter(function (l) { return f(l.owner_name) === f(who); }); }
+  // 12-10: "Call these first" on the Today tab + the header count
+  function renderRtbTop(host, who) {
+    if (!host) return;
+    var hv = document.getElementById('rh-rtb'), hs = document.getElementById('rh-rtb-sub');
+    if (!rtb) { host.innerHTML = '<div class="card"><h2>Call these first</h2><p class="hint">Loading your RTB leads&hellip;</p></div>'; return; }
+    var today = iso(new Date());
+    var open = rtbMine(who).filter(function (l) { return l.state === 'open' && l.contacts.length; });
+    var nc = open.filter(function (l) { return !l.attempts; });
+    nc.sort(function (a, b) { return (b.back_from_snooze ? 1 : 0) - (a.back_from_snooze ? 1 : 0) || (a.last_hit < b.last_hit ? 1 : a.last_hit > b.last_hit ? -1 : 0); });
+    var late = nc.filter(function (l) { return rtbDays(l.last_hit, today) >= 3; }).length;
+    if (hv) { hv.textContent = nc.length; hv.style.color = nc.length ? 'var(--bad)' : 'var(--good)'; }
+    if (hs) hs.innerHTML = open.length + ' to work' + (late ? ' &middot; ' + late + ' waiting 3+ days' : '');
+    var top = nc.slice(0, 10);
+    host.innerHTML = '<div class="card"><h2>Call these first</h2>'
+      + '<p class="hint" style="margin:0 0 8px">Your RTB leads with no call since they came back to the website, newest visit first.</p>'
+      + (top.length ? '<div class="rtbtop">' + top.map(function (l) {
+          var b = rtbBest(l), age = rtbDays(l.last_hit, today);
+          return '<div class="rtbtop-row"><span><a href="' + RTB_HS + (/^co:/.test(l.deal_id) ? '0-2/' + esc(l.company_id) : '0-3/' + esc(l.deal_id)) + '" target="_blank" rel="noopener"><b>' + esc(l.company_name || l.domain) + '</b></a>'
+            + '<small>' + esc(RTB_WHY[l.bucket] || 'Deal stage') + ' &middot; hit ' + shortDate(parse(l.last_hit)) + '</small></span>'
+            + '<span>' + (b ? '<a href="' + RTB_HS + '0-1/' + esc(b.id) + '" target="_blank" rel="noopener">' + esc(b.name) + '</a>' + (b.title ? '<small>' + esc(b.title) + '</small>' : '') : '') + '</span>'
+            + '<span class="rtbp-tag ' + (age >= 3 ? 'late' : '') + '">' + (age === 0 ? 'today' : age + 'd') + '</span></div>';
+        }).join('') + '</div>' : '<p class="hint">Every RTB lead has a call since its latest visit.</p>')
+      + (nc.length > top.length || open.length > nc.length ? '<p class="hint" style="margin-top:10px"><a href="#" data-rtab="rtb">See all ' + open.length + ' RTB leads &rarr;</a></p>' : '')
+      + '</div>';
+    var go = host.querySelector('[data-rtab]'); if (go) go.onclick = function (e) { e.preventDefault(); rtbF = 'nocall'; rtabGo('rtb'); };
+  }
   function renderRtb(host, mode, who) {
     var v = document.createElement('div');
     v.style.marginTop = '20px';
@@ -1468,6 +1531,33 @@
         + '<div>' + esc(RTB_WHY[l.bucket] || 'Deal stage') + '<small>Hit ' + shortDate(parse(l.last_hit)) + (l.hits > 1 ? ' (' + l.hits + ' hits)' : '') + '</small>'
         + (l.bucket === 'stale_deal' && l.ae_name ? '<span class="rtbp-tag" style="margin-top:4px">Talk to ' + esc(String(l.ae_name).split(' ')[0]) + ' first</span>' : '') + '</div>'
         + '<div>' + contacts(l) + '</div><div>' + after + '</div></div>';
+    }
+    // 12-10: on a rep's screen, one line per lead (click to open contacts + snooze) and a filter instead of three long lists
+    if (mode === 'rep') {
+      var F = [['nocall', 'No call yet', uncalled], ['open', 'All to work', open], ['done', 'Done this week', done], ['snoozed', 'Snoozed', snoozed]];
+      if (!F.some(function (f) { return f[0] === rtbF; })) rtbF = 'nocall';
+      var cur = F.filter(function (f) { return f[0] === rtbF; })[0];
+      var bar = '<div class="rtbf" role="group" aria-label="Show">' + F.map(function (f) {
+        return '<button type="button" class="tab' + (f[0] === rtbF ? ' active' : '') + '" data-rtbf="' + f[0] + '">' + f[1] + ' <b>' + f[2].length + '</b></button>'; }).join('') + '</div>';
+      var line = function (l) {
+        var isDone = rtbF === 'done', best = rtbBest(l);
+        var st = l.state === 'snoozed' ? '<span class="rtbp-tag">Snoozed to ' + shortDate(parse(l.snooze.until)) + '</span>'
+          : isDone ? '<span class="rtbp-tag ok">' + esc(l.done_reason || 'Done') + '</span>'
+          : (l.back_from_snooze ? '<span class="rtbp-tag late">Back from snooze</span> ' : '') + (l.attempts ? '<span class="rtbp-tag">' + l.attempts + ' call' + (l.attempts === 1 ? '' : 's') + (l.connects ? ', ' + l.connects + ' conn.' : '') + '</span>'
+            : '<span class="rtbp-tag ' + (rtbDays(l.last_hit, today) >= 3 ? 'late' : '') + '">No call yet</span>');
+        return '<details class="rtbc"><summary><span class="c1"><b>' + esc(l.company_name || l.domain) + '</b><small>' + esc(l.deal_stage_label || '') + '</small></span>'
+          + '<span class="c2">' + esc(RTB_WHY[l.bucket] || 'Deal stage') + '<small>hit ' + shortDate(parse(l.last_hit)) + ' &middot; ' + rtbDays(l.last_hit, today) + 'd ago' + (l.hits > 1 ? ' &middot; ' + l.hits + ' hits' : '') + '</small></span>'
+          + '<span class="c3">' + (best ? esc(best.name) + (best.title ? '<small>' + esc(best.title) + '</small>' : '') : '<small>no contact</small>') + (l.contacts.length > 1 ? '<small>+' + (l.contacts.length - 1) + ' more</small>' : '') + '</span>'
+          + '<span class="c4">' + st + '</span></summary>'
+          + '<div class="rtbc-body">' + row(l, isDone) + '</div></details>';
+      };
+      v.innerHTML = '<div class="card"><h2 style="margin:0 0 4px">RTB leads</h2>'
+        + '<p class="hint" style="margin:0 0 10px">Companies with a deal that came back to the website. A lead stays here until a meeting is booked, the deal stage changes or closes, or a call is logged as Not Interested, Not In Swimlane, Do Not Contact or CST Pipeline. Click a line for its contacts and Snooze. New companies with no deal are on your 7-day list.</p>'
+        + (rtbErr ? '<p class="hint" style="color:#B3261E">Could not refresh: ' + esc(rtbErr) + '</p>' : '') + bar
+        + (cur[2].length ? '<div class="rtbc-hd"><span>Company</span><span>Why it is here</span><span>Best contact</span><span>Calls since the hit</span></div>' + cur[2].map(line).join('') : '<p class="hint">Nothing here.</p>')
+        + '</div>';
+      v.querySelectorAll('[data-rtbf]').forEach(function (b) { b.onclick = function () { rtbF = b.getAttribute('data-rtbf'); render(); }; });
+      return;
     }
     var head = '<div class="rtbp-row hd"><div>Company and deal</div><div>Why it is here</div><div>Contacts (on the deal or TVL verified)</div><div>After the hit</div></div>';
     var tiles = '<div class="statusbar" style="margin:12px 0 4px">'
@@ -1607,10 +1697,25 @@
   function render() {
     renderTabs();
     var v = document.getElementById('view');
+    if (rtabHash && state.settings.length) {   // #issa/rtb opens Issa's screen on the RTB leads tab
+      var hm = rtabHash; rtabHash = null;
+      var hr = state.settings.filter(function (s) { return s.rep.split(' ')[0].toLowerCase() === hm[0]; })[0];
+      if (hr) { active = hr.rep; remember(active); renderTabs(); }
+      if (hm[1] && RTABS.some(function (t) { return t[0] === hm[1]; })) rtab = hm[1];
+    }
     if (active !== 'summary' && active !== 'history' && !state.settings.some(function (s) { return s.rep === active; })) active = 'summary';
+    if ((active === 'summary' || active === 'history') && location.hash) { try { history.replaceState(null, '', location.pathname + location.search); } catch (err) {} }
     if (active === 'summary') { renderSummary(v); try { renderRtb(v, 'team'); } catch (e) { console.error('RTB panel', e); } renderOdds(v, 'team'); renderLists(v, 'team'); }
     else if (active === 'history') renderHistory(v);
-    else { renderRep(v, active); try { renderRtb(v, 'rep', active); } catch (e) { console.error('RTB panel', e); } renderOdds(v, 'rep', active); renderLists(v, 'rep', active); }
+    else {
+      renderRep(v, active);
+      var pR = document.getElementById('paneRtb'), pL = document.getElementById('paneLists');
+      try { renderRtb(pR, 'rep', active); } catch (e) { console.error('RTB panel', e); }
+      try { renderRtbTop(document.getElementById('rtbTop'), active); } catch (e) { console.error('RTB top', e); }
+      renderOdds(pL, 'rep', active); renderLists(pL, 'rep', active);
+      v.querySelectorAll('[data-rtab]').forEach(function (b) { b.onclick = function () { rtabGo(b.getAttribute('data-rtab')); }; });
+      rtabGo(rtab, true);
+    }
   }
 
   load();

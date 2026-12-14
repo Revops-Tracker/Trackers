@@ -90,9 +90,9 @@
     const x = {L, spend, msp:L.filter(isMsp), booked:L.filter(r => r.deal_id), disco:L.filter(r => r.disco_at), design:L.filter(r => r.design_at),
       prop:L.filter(r => r.prop_at), cst:L.filter(r => CSTI.test(r.deal_stage||"")), won:L.filter(r => r.deal_won)};
     x.mrr = x.won.reduce((a, r) => a + (+r.deal_amount||0), 0);
-    const per = (k) => spend==null || !x[k].length ? null : spend / x[k].length;
+    const per = (k) => !spend || !x[k].length ? null : spend / x[k].length;   // no spend (e.g. platform unknown) = no cost, not C$0
     x.cpl = per("L"); x.cpm = per("msp"); x.cpb = per("booked"); x.cpd = per("disco");
-    x.cpc = spend==null || !x.won.length ? null : spend / S.data.fx / x.won.length;   // USD
+    x.cpc = !spend || !x.won.length ? null : spend / S.data.fx / x.won.length;   // USD
     return x;
   }
 

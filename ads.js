@@ -12,7 +12,9 @@
   const MSP_FROM = "2026-08-01";   // the MSP check only exists from August
   const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   const CH = {meta:{label:"Meta", c:"#3b6fd8"}, google:{label:"Google", c:"#e0873a"}, other:{label:"Other paid (platform unknown)", c:"#8a8f98"}};
-  const RTG = /retarget|bofu|\brtg\b|remarket/i;   // campaigns treated as retargeting (not acquisition)
+  // campaigns treated as retargeting (not acquisition): name says retargeting / remarketing / RTG, or has a "| BOFU |" part.
+  // Mixed "Retargeting & MSP Database" campaigns and creatives merely named "BOFU" stay in (they also prospect the MSP list).
+  const RTG_RE = /retarget|remarket|\brtg\b|\|\s*bofu\s*\|/i, RTG = {test: n => RTG_RE.test(n) && !/msp database/i.test(n)};
   const S = {data:null, err:"", kind:"m", off:0, from:"", to:"", part:"with", rtg:"all", cmp:true};
   try{ Object.assign(S, JSON.parse(localStorage.getItem("jf-ads")||"{}"), {data:null, err:""}); }catch(e){}
   const save = () => { try{ localStorage.setItem("jf-ads", JSON.stringify({kind:S.kind, from:S.from, to:S.to, part:S.part, rtg:S.rtg, cmp:S.cmp})); }catch(e){} };
@@ -124,7 +126,7 @@
     <h2 class="ad-h">Since Jan 1, by month</h2>
     <div class="ad-chart" id="adChart"></div><div class="ad-key" id="adKey"></div><div id="adMonths"></div>
     <details class="how"><summary>How this is counted</summary><div>
-      <p><b>Spend</b> comes straight from the Meta and Google Ads accounts (both bill in Canadian dollars), per campaign per day, loaded every morning at 6:20 ET. The last 7 days are re-loaded each time because the platforms correct recent days. <i>Without retargeting</i> leaves out campaigns whose name says retargeting, BOFU, RTG or remarketing: that money goes to people already in the pipeline, not new leads.</p>
+      <p><b>Spend</b> comes straight from the Meta and Google Ads accounts (both bill in Canadian dollars), per campaign per day, loaded every morning at 6:20 ET. The last 7 days are re-loaded each time because the platforms correct recent days. <i>Without retargeting</i> leaves out campaigns whose name says retargeting, BOFU, RTG or remarketing: that money goes to people who already know us, not new prospects. Campaigns that mix retargeting with the MSP database stay in. Leads from retargeting campaigns still count as leads either way.</p>
       <p><b>Leads</b> are the same leads as the Sales L10 Leads tab, kept to the paid ones: first touch <i>Inbound - META PPC</i> (Meta) or <i>Inbound - Google PPC</i> (Google). <i>Inbound - Generic PPC</i> has no platform, so it has its own row and no spend. A lead counts in the period its form came in.</p>
       <p><b>Everything after the lead</b> (booked, discovery held, design, prop review, CST interested, won) is counted for those same leads, whenever it happened. So a recent period looks worse until its leads have had time to move.</p>
       <p><b>Confirmed MSP</b> = the MSP check says Confirmed MSP. The hit rate is out of <i>all</i> leads; leads the check didn't reach show in the MSP check table, never dropped. The check only exists from August.</p>

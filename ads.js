@@ -9,7 +9,7 @@
 (() => {
   const API = "https://ottvswkgqohurzilfafu.supabase.co/functions/v1/inbound-leads";
   const FROM = "2026-01-01";
-  const MSP_FROM = "2026-08-01";   // the MSP check only exists from August
+  const MSP_FROM = "2026-01-01";   // MSP check runs live from Aug 26; Jan–Aug 25 paid leads were back-filled 12-14
   const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   const CH = {meta:{label:"Meta", c:"#3b6fd8"}, google:{label:"Google", c:"#e0873a"}, other:{label:"Other paid (platform unknown)", c:"#8a8f98"}};
   // campaigns treated as retargeting (not acquisition): name says retargeting / remarketing / RTG, or has a "| BOFU |" part.
@@ -122,6 +122,7 @@
     <div class="ad-tiles" id="adTiles"></div>
     <h2 class="ad-h">By channel</h2><div id="adCh"></div>
     <h2 class="ad-h">MSP check, by channel</h2><div id="adMsp"></div>
+    <h2 class="ad-h">Meta leads, by how they came in</h2><p class="ad-note">Lead form = Meta's own instant form inside Facebook/Instagram. The others clicked a Meta ad and filled a form on our site. Spend can't be split this way: the same campaigns send people to both.</p><div id="adEntry"></div>
     <h2 class="ad-h">By campaign</h2><p class="ad-note" id="adCampNote"></p><div id="adCamp"></div>
     <h2 class="ad-h">Since Jan 1, by month</h2>
     <div class="ad-chart" id="adChart"></div><div class="ad-key" id="adKey"></div><div id="adMonths"></div>
@@ -129,10 +130,11 @@
       <p><b>Spend</b> comes straight from the Meta and Google Ads accounts (both bill in Canadian dollars), per campaign per day, loaded every morning at 6:20 ET. The last 7 days are re-loaded each time because the platforms correct recent days. <i>Without retargeting</i> leaves out campaigns whose name says retargeting, BOFU, RTG or remarketing: that money goes to people who already know us, not new prospects. Campaigns that mix retargeting with the MSP database stay in. Leads from retargeting campaigns still count as leads either way.</p>
       <p><b>Leads</b> are the same leads as the Sales L10 Leads tab, kept to the paid ones: first touch <i>Inbound - META PPC</i> (Meta) or <i>Inbound - Google PPC</i> (Google). <i>Inbound - Generic PPC</i> has no platform, so it has its own row and no spend. A lead counts in the period its form came in.</p>
       <p><b>Everything after the lead</b> (booked, discovery held, design, prop review, CST interested, won) is counted for those same leads, whenever it happened. So a recent period looks worse until its leads have had time to move.</p>
-      <p><b>Confirmed MSP</b> = the MSP check says Confirmed MSP. The hit rate is out of <i>all</i> leads; leads the check didn't reach show in the MSP check table, never dropped. The check only exists from August.</p>
+      <p><b>Confirmed MSP</b> = the MSP check says Confirmed MSP. The hit rate is out of <i>all</i> leads; leads the check didn't reach show in the MSP check table, never dropped. The check runs on every new lead since Aug 26, 2026; earlier paid leads were checked afterwards with the same checker (Dec 14).</p>
       <p><b>Booked</b> = a deal was created for the lead. <b>Discovery held</b> = the show-up engine says they showed (first time, moved or came back), with approved corrections. <b>Design / audit</b> = design booked (old process) or audit booked (3-call close). <b>Prop review</b> = proposal review held. <b>CST interested</b> = the deal sits in the CST Interested Prospect stage now. <b>Won</b> = the deal is Closed Won; MRR is its amount in US dollars.</p>
       <p><b>Cost per lead / MSP lead / booked call / discovery</b> = spend ÷ that count, in Canadian dollars. <b>Cost per close</b> = spend converted to US dollars at the rate shown ÷ closes, so it compares with MRR. Closes come weeks after the spend: read cost per close over a quarter or more, not a week.</p>
       <p><b>Meta campaign</b> is only known for Meta lead form leads (the form carries it). VSL and website leads from Meta ads show as "campaign not on the lead".</p>
+      <p><b>How the lead came in</b> (Meta only): <i>Meta lead form</i> = the lead filled Meta's instant form (it reached us through the Meta lead-form feed, even if they booked a call afterwards). Otherwise the form on our site decides: ROASForm, a VSL landing page or the Growth Session landing page. <i>Other / not recorded</i> = Meta first touch but no form on record (e.g. booked straight from a calendar link).</p>
     </div></details>
   </div>
   <dialog id="adDlg" class="ad-dlg"><form method="dialog"><div class="ad-dlg-h"><div><b id="adDlgT"></b><div class="ad-note" id="adDlgS"></div></div><button class="btn ghost" aria-label="Close">✕</button></div></form><div id="adDlgL"></div></dialog>`);
@@ -271,9 +273,32 @@
     $("adMsp").innerHTML = `<div class="ad-tw"><table class="ad-t"><thead><tr><th>Channel</th><th>Leads</th>${MK.map(m => `<th>${m[0]}</th>`).join("")}</tr></thead><tbody>${
       [...chs.filter(ch => cur[ch].L.length).map(ch => [CH[ch].label, cur[ch].L]), ["All paid", T.L]].map(([n, L], i, a) =>
         `<tr class="${i===a.length-1 ? "tot" : ""}"><td>${esc(n)}</td><td>${num(L, n+": leads")}</td>${MK.map(m => { const x = L.filter(m[1]); return `<td>${num(x, n+": "+m[0])}<small>${pct(x.length, L.length)}</small></td>`; }).join("")}</tr>`).join("")
-      }</tbody></table></div>` + (p.s < MSP_FROM ? `<p class="ad-note">Leads before August were never MSP-checked, so they land in "Not checked".</p>` : "");
+      }</tbody></table></div>` + `<p class="ad-note">Leads from before Aug 26 were MSP-checked afterwards (12-14 back-fill); a few with no CRM record stay "Not checked".</p>`;
+    renderEntry(p, pv);
     renderCampaigns(p);
     renderMonths();
+  }
+
+  // Meta leads split by entry point: Meta instant form vs our own landing pages
+  const ENTRY = [
+    ["Meta lead form (instant form)", r => !!r.in_meta],
+    ["ROASForm (site form)", r => !r.in_meta && /^ROASForm$/i.test(r.form||"")],
+    ["VSL landing page", r => !r.in_meta && /VSL/i.test(r.form||"")],
+    ["Growth Session landing page", r => !r.in_meta && /GROWTH SESSION LP/i.test(r.form||"")],
+  ];
+  const entryOf = r => (ENTRY.find(e => e[1](r)) || ["Other / not recorded"])[0];
+  function renderEntry(p, pv){
+    const names = [...ENTRY.map(e => e[0]), "Other / not recorded"];
+    const L = leadsIn(p.s, p.e).filter(r => r.ch==="meta"), B = pv ? leadsIn(pv.s, pv.e).filter(r => r.ch==="meta") : null;
+    if(!L.length && !(B && B.length)){ $("adEntry").innerHTML = `<p class="ad-note">No Meta leads in this period.</p>`; return; }
+    const cols = [["Leads", s => num(s.L, "Leads")], ["Share", (s, all) => pct(s.L.length, all)], ["Confirmed MSP", s => num(s.msp, "Confirmed MSP")], ["MSP hit rate", s => pct(s.msp.length, s.L.length)],
+      ["Booked", s => num(s.booked, "Booked a call")], ["Book rate", s => pct(s.booked.length, s.L.length)], ["Discovery held", s => num(s.disco, "Discovery held")],
+      ["Won", s => num(s.won, "Won")], ["Close rate", s => pct(s.won.length, s.L.length)], ["MRR (USD)", s => s.mrr ? usd(s.mrr) : "–"]];
+    const rows = names.map(n => ({n, s:stats(L.filter(r => entryOf(r)===n), null), b:B ? B.filter(r => entryOf(r)===n).length : null})).filter(x => x.s.L.length || x.b);
+    const all = stats(L, null);
+    $("adEntry").innerHTML = `<div class="ad-tw"><table class="ad-t"><thead><tr><th>How the lead came in</th>${cols.map(c => `<th>${c[0]}</th>`).join("")}</tr></thead><tbody>${
+      rows.map(x => `<tr><td>${esc(x.n)}${S.cmp && x.b!=null ? `<small>before: ${fmt(x.b)} leads</small>` : ""}</td>${cols.map(c => `<td>${c[1](x.s, L.length)}</td>`).join("")}</tr>`).join("")
+      }<tr class="tot"><td>All Meta</td>${cols.map(c => `<td>${c[1](all, L.length)}</td>`).join("")}</tr></tbody></table></div>`;
   }
 
   function syncLine(){

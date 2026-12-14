@@ -177,6 +177,8 @@
     .how{margin-top:26px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 16px}
     .how summary{cursor:pointer;font-weight:600}.how p{font-size:14px;max-width:90ch}
     .ad-dlg{width:min(980px,calc(100vw - 24px));border:1px solid var(--line);border-radius:14px;background:var(--paper);color:var(--ink);padding:16px}
+    .ad-lt td.ad-camp{white-space:normal;max-width:240px;min-width:160px;word-break:break-word}.ad-lt td{text-align:left}.ad-lt th{text-align:left}
+    a.ad-a{color:inherit;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}a.ad-a:hover{text-decoration-color:currentColor}
     .ad-dlg::backdrop{background:rgba(10,20,40,.45)}
     .ad-dlg-h{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:10px}
     .ad-dlg-h b{font-size:18px}
@@ -372,14 +374,21 @@
   function openList(title, rows){
     rows = [...rows].sort((a, b) => b.lead_date.localeCompare(a.lead_date));
     $("adDlgT").textContent = title+" ("+rows.length+")";
-    $("adDlgS").textContent = period(S.kind, S.off).label;
-    const link = (u, t) => `<a href="${u}" target="_blank" rel="noopener">${t}</a>`;
-    $("adDlgL").innerHTML = `<div class="ad-tw"><table class="ad-t"><thead><tr><th>Lead</th><th>Date</th><th>Channel</th><th>Campaign / form</th><th>MSP check</th><th>Where it got to</th><th></th></tr></thead><tbody>${
+    $("adDlgS").textContent = period(S.kind, S.off).label+" · click a name for the HubSpot contact, the stage for the deal";
+    const link = (u, t, cls) => `<a href="${u}" target="_blank" rel="noopener"${cls ? ` class="${cls}"` : ""}>${t}</a>`;
+    const HSC = id => "https://app.hubspot.com/contacts/1905790/record/0-1/"+encodeURIComponent(id);
+    const HSD = id => "https://app.hubspot.com/contacts/1905790/record/0-3/"+encodeURIComponent(id);
+    const GHL = id => "https://app.gohighlevel.com/v2/location/7y5W6fGX5DefexubGZSC/contacts/detail/"+encodeURIComponent(id);
+    $("adDlgL").innerHTML = `<div class="ad-tw"><table class="ad-t ad-lt"><thead><tr><th>Lead</th><th>Date</th><th>Where it got to</th><th>MSP check</th><th>Campaign / form</th><th>Open in</th></tr></thead><tbody>${
       rows.map(r => { const steps = [r.deal_id && "booked", r.disco_at && "discovery held", r.design_at && "design/audit", r.prop_at && "prop review"].filter(Boolean);
-        return `<tr><td>${esc(r.name || "(no name)")}<small>${esc(r.email || r.domain || "")}</small></td><td>${nice(r.lead_date)}</td><td>${esc(CH[r.ch].label)}${r.partial ? ` <span class="ad-tag">partial</span>` : ""}</td>` +
-          `<td>${esc(r.campaign || r.form || "")}<small>${esc(r.ad_name || r.form_detail || "")}</small></td><td>${esc(r.msp_check || "Not checked")}</td>` +
-          `<td>${r.deal_won ? `<span class="ad-tag won">won${r.deal_amount ? " · "+usd(r.deal_amount)+" MRR" : ""}</span>` : esc(r.deal_stage || "Not booked")}<small>${esc(steps.join(" → "))}</small></td>` +
-          `<td>${[r.hs_id ? link("https://app.hubspot.com/contacts/1905790/record/0-1/"+encodeURIComponent(r.hs_id), "Contact") : "", r.deal_id ? link("https://app.hubspot.com/contacts/1905790/record/0-3/"+encodeURIComponent(r.deal_id), "Deal") : ""].filter(Boolean).join(" · ")}</td></tr>`; }).join("")
+        const nm = esc(r.name || r.email || "(no name)");
+        const name = r.hs_id ? link(HSC(r.hs_id), nm, "ad-a") : r.ghl_id ? link(GHL(r.ghl_id), nm, "ad-a") : nm;
+        const stTxt = r.deal_won ? `<span class="ad-tag won">won${r.deal_amount ? " · "+usd(r.deal_amount)+" MRR" : ""}</span>` : esc(r.deal_stage || (r.deal_id ? "Deal" : "Not booked"));
+        const stage = r.deal_id ? link(HSD(r.deal_id), stTxt, "ad-a") : stTxt;
+        const opens = [r.hs_id ? link(HSC(r.hs_id), "HubSpot") : "", r.deal_id ? link(HSD(r.deal_id), "Deal") : "", r.ghl_id ? link(GHL(r.ghl_id), "GHL") : ""].filter(Boolean).join(" · ") || `<span class="ad-note">not in HubSpot/GHL</span>`;
+        return `<tr><td>${name}<small>${esc(r.email || r.domain || "")}</small></td><td>${nice(r.lead_date)}<small>${esc(CH[r.ch].label)}${r.partial ? " · partial" : ""}</small></td>` +
+          `<td>${stage}<small>${esc(steps.join(" → "))}</small></td><td>${esc(r.msp_check || "Not checked")}</td>` +
+          `<td class="ad-camp">${esc(r.campaign || r.form || "")}<small>${esc(r.ad_name || r.form_detail || "")}</small></td><td>${opens}</td></tr>`; }).join("")
       }</tbody></table></div>`;
     const d = $("adDlg"); if(!d.open) d.showModal();
   }

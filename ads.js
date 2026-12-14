@@ -76,9 +76,9 @@
 
   // spend for a channel over [s, e]; null when that channel's spend was never loaded or doesn't reach the end of the range
   function loadedThrough(ch){ const r = S.data.runs[ch]; return r && r.last_ok ? ymd(new Date(r.last_ok)) : null; }
-  function spendOf(ch, s, e, camp){
+  function spendOf(ch, s, e, camp, allCamps){
     const lt = loadedThrough(ch); if(!lt || s > lt) return null;
-    return S.data.spend.filter(r => r.channel===ch && r.date >= s && r.date <= e && (camp==null || r.campaign===camp) && (S.rtg==="all" || !r.rtg))
+    return S.data.spend.filter(r => r.channel===ch && r.date >= s && r.date <= e && (camp==null || r.campaign===camp) && (allCamps || S.rtg==="all" || !r.rtg))
       .reduce((a, r) => a + r.spend_cad, 0);
   }
   const keep = r => S.part==="with" ? true : S.part==="without" ? !r.partial : r.partial;
@@ -86,13 +86,15 @@
 
   const isMsp = r => r.msp_check==="Confirmed MSP";
   const CSTI = /^(Interested Prospect|Interested)$/;
-  function stats(L, spend){
+  function stats(L, spend, full){
     const x = {L, spend, msp:L.filter(isMsp), booked:L.filter(r => r.deal_id), disco:L.filter(r => r.disco_at), design:L.filter(r => r.design_at),
       prop:L.filter(r => r.prop_at), cst:L.filter(r => CSTI.test(r.deal_stage||"")), won:L.filter(r => r.deal_won)};
     x.mrr = x.won.reduce((a, r) => a + (+r.deal_amount||0), 0);
     const per = (k) => !spend || !x[k].length ? null : spend / x[k].length;   // no spend (e.g. platform unknown) = no cost, not C$0
     x.cpl = per("L"); x.cpm = per("msp"); x.cpb = per("booked"); x.cpd = per("disco");
-    x.cpc = !spend || !x.won.length ? null : spend / S.data.fx / x.won.length;   // USD
+    // cost per close always uses ALL spend (retargeting included): closes from retargeting ads stay in the count, so leaving their spend out would flatter it
+    const fs = full === undefined ? spend : full;
+    x.full = fs; x.cpcCad = !fs || !x.won.length ? null : fs / x.won.length; x.cpc = x.cpcCad == null ? null : x.cpcCad / S.data.fx;   // CAD, and USD to compare with MRR
     return x;
   }
 
@@ -132,7 +134,7 @@
       <p><b>Everything after the lead</b> (booked, discovery held, design, prop review, CST interested, won) is counted for those same leads, whenever it happened. So a recent period looks worse until its leads have had time to move.</p>
       <p><b>Confirmed MSP</b> = the MSP check says Confirmed MSP. The hit rate is out of <i>all</i> leads; leads the check didn't reach show in the MSP check table, never dropped. The check runs on every new lead since Aug 26, 2026; earlier paid leads were checked afterwards with the same checker (Dec 14).</p>
       <p><b>Booked</b> = a deal was created for the lead. <b>Discovery held</b> = the show-up engine says they showed (first time, moved or came back), with approved corrections. <b>Design / audit</b> = design booked (old process) or audit booked (3-call close). <b>Prop review</b> = proposal review held. <b>CST interested</b> = the deal sits in the CST Interested Prospect stage now. <b>Won</b> = the deal is Closed Won; MRR is its amount in US dollars.</p>
-      <p><b>Cost per lead / MSP lead / booked call / discovery</b> = spend ÷ that count, in Canadian dollars. <b>Cost per close</b> = spend converted to US dollars at the rate shown ÷ closes, so it compares with MRR. Closes come weeks after the spend: read cost per close over a quarter or more, not a week.</p>
+      <p><b>Cost per lead / MSP lead / booked call / discovery</b> = spend ÷ that count, in Canadian dollars. <b>Cost per close</b> = all ad spend in the period ÷ closes, in Canadian dollars like the spend; the US-dollar figure under it is the same number converted at the rate shown, to compare with MRR. It always counts all campaigns, retargeting included, even with <i>Without retargeting</i> on: closes that came from retargeting ads are in the count, so their spend has to be too. Closes come weeks after the spend: read cost per close over a quarter or more, not a week.</p>
       <p><b>Meta campaign</b> is only known for Meta lead form leads (the form carries it). VSL and website leads from Meta ads show as "campaign not on the lead".</p>
       <p><b>How the lead came in</b> (Meta only): <i>Meta lead form</i> = the lead filled Meta's instant form (it reached us through the Meta lead-form feed, even if they booked a call afterwards). <i>Form on our website</i> = any form on our own pages. The form itself changed during the year (a GHL form in January, the GHL VSL survey from Jan 30, ROASForm from the summer), which is why the versions are listed under the row; the lead record doesn't say which page the form was on. <i>No form on record</i> = Meta first touch but no form captured (e.g. booked straight from a calendar link).</p>
     </div></details>
@@ -176,8 +178,8 @@
     .ad-key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
     .how{margin-top:26px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 16px}
     .how summary{cursor:pointer;font-weight:600}.how p{font-size:14px;max-width:90ch}
-    .ad-dlg{width:min(980px,calc(100vw - 24px));border:1px solid var(--line);border-radius:14px;background:var(--paper);color:var(--ink);padding:16px}
-    .ad-lt td.ad-camp{white-space:normal;max-width:240px;min-width:160px;word-break:break-word}.ad-lt td{text-align:left}.ad-lt th{text-align:left}
+    .ad-dlg{width:min(1240px,calc(100vw - 24px));border:1px solid var(--line);border-radius:14px;background:var(--paper);color:var(--ink);padding:16px}
+    .ad-lt td.ad-camp{white-space:normal;max-width:260px;min-width:180px;word-break:break-word;font-size:13px}.ad-lt td{vertical-align:top}.ad-lt td small a{color:inherit}.ad-lt td{text-align:left}.ad-lt th{text-align:left}
     a.ad-a{color:inherit;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}a.ad-a:hover{text-decoration-color:currentColor}
     .ad-dlg::backdrop{background:rgba(10,20,40,.45)}
     .ad-dlg-h{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:10px}
@@ -229,10 +231,10 @@
     const cur = {}, bef = {};
     chs.forEach(ch => {
       const sp = ch==="other" ? 0 : spendOf(ch, p.s, p.e);
-      cur[ch] = stats(leadsIn(p.s, p.e).filter(r => r.ch===ch), sp);
-      if(pv) bef[ch] = stats(leadsIn(pv.s, pv.e).filter(r => r.ch===ch), ch==="other" ? 0 : spendOf(ch, pv.s, pv.e));
+      cur[ch] = stats(leadsIn(p.s, p.e).filter(r => r.ch===ch), sp, ch==="other" ? 0 : spendOf(ch, p.s, p.e, null, true));
+      if(pv) bef[ch] = stats(leadsIn(pv.s, pv.e).filter(r => r.ch===ch), ch==="other" ? 0 : spendOf(ch, pv.s, pv.e), ch==="other" ? 0 : spendOf(ch, pv.s, pv.e, null, true));
     });
-    const tot = (o) => { const L = chs.flatMap(ch => o[ch].L), sp = chs.some(ch => o[ch].spend==null) ? null : chs.reduce((a, ch) => a + o[ch].spend, 0); return stats(L, sp); };
+    const tot = (o) => { const L = chs.flatMap(ch => o[ch].L), sp = chs.some(ch => o[ch].spend==null) ? null : chs.reduce((a, ch) => a + o[ch].spend, 0), fu = chs.some(ch => o[ch].full==null) ? null : chs.reduce((a, ch) => a + o[ch].full, 0); return stats(L, sp, fu); };
     const T = tot(cur), TB = pv ? tot(bef) : null;
     // ---- tiles: all paid ----
     const tile = (k, v, s, d) => `<div class="ad-tile"><div class="k">${k}</div><div class="v">${v}</div>${d||""}<div class="s">${s}</div></div>`;
@@ -244,7 +246,7 @@
       tile("Cost per lead", cad(T.cpl), "Cost per MSP lead "+cad(T.cpm), TB ? delta(T.cpl, TB.cpl, {money:"cad", lower:true}) : "") +
       tile("Booked a call", num(T.booked, "Paid leads who booked a call"), pct(T.booked.length, T.L.length)+" of leads · "+cad(T.cpb)+" each", TB ? delta(T.booked.length, TB.booked.length) : "") +
       tile("Discovery held", num(T.disco, "Paid leads whose discovery call happened"), pct(T.disco.length, T.booked.length)+" of booked · "+cad(T.cpd)+" each", TB ? delta(T.disco.length, TB.disco.length) : "") +
-      tile("Won", num(T.won, "Paid leads who closed"), usd(T.mrr)+" MRR · "+usd(T.cpc)+" per close (USD)", TB ? delta(T.won.length, TB.won.length) : "");
+      tile("Won", num(T.won, "Paid leads who closed"), (T.cpcCad==null ? "no cost per close yet" : cad(T.cpcCad)+" per close (US$"+fmt(Math.round(T.cpc))+")")+" · "+usd(T.mrr)+" MRR"+(S.rtg!=="all" ? " · cost per close includes retargeting spend" : ""), TB ? delta(T.won.length, TB.won.length) : "");
     // ---- channel table ----
     const COLS = [
       ["Spend (CAD)", s => s.spend==null ? "not loaded" : cad(s.spend)],
@@ -262,7 +264,7 @@
       ["CST interested", s => num(s.cst, "CST Interested Prospect")],
       ["Won", s => num(s.won, "Won")],
       ["MRR (USD)", s => s.mrr ? usd(s.mrr) : "–"],
-      ["Cost / close (USD)", s => usd(s.cpc)],
+      ["Cost / close", s => s.cpcCad==null ? "–" : cad(s.cpcCad)+`<small>US$${fmt(Math.round(s.cpc))}</small>`],
     ];
     const rowOf = (name, s, b, sw) => `<tr><td>${sw ? `<i class="ad-sw" style="background:${sw}"></i>` : ""}${esc(name)}${b && S.cmp ? `<small>before: ${fmt(b.L.length)} leads${b.spend!=null ? " · "+cad(b.spend) : ""}</small>` : ""}</td>${COLS.map(c => `<td>${c[1](s)}</td>`).join("")}</tr>`;
     $("adCh").innerHTML = `<div class="ad-tw"><table class="ad-t"><thead><tr><th>Channel</th>${COLS.map(c => `<th>${c[0]}</th>`).join("")}</tr></thead><tbody>${
@@ -379,16 +381,16 @@
     const HSC = id => "https://app.hubspot.com/contacts/1905790/record/0-1/"+encodeURIComponent(id);
     const HSD = id => "https://app.hubspot.com/contacts/1905790/record/0-3/"+encodeURIComponent(id);
     const GHL = id => "https://app.gohighlevel.com/v2/location/7y5W6fGX5DefexubGZSC/contacts/detail/"+encodeURIComponent(id);
-    $("adDlgL").innerHTML = `<div class="ad-tw"><table class="ad-t ad-lt"><thead><tr><th>Lead</th><th>Date</th><th>Where it got to</th><th>MSP check</th><th>Campaign / form</th><th>Open in</th></tr></thead><tbody>${
+    $("adDlgL").innerHTML = `<div class="ad-tw"><table class="ad-t ad-lt"><thead><tr><th>Lead</th><th>Date</th><th>Where it got to</th><th>MSP check</th><th>Campaign / form</th></tr></thead><tbody>${
       rows.map(r => { const steps = [r.deal_id && "booked", r.disco_at && "discovery held", r.design_at && "design/audit", r.prop_at && "prop review"].filter(Boolean);
         const nm = esc(r.name || r.email || "(no name)");
         const name = r.hs_id ? link(HSC(r.hs_id), nm, "ad-a") : r.ghl_id ? link(GHL(r.ghl_id), nm, "ad-a") : nm;
         const stTxt = r.deal_won ? `<span class="ad-tag won">won${r.deal_amount ? " · "+usd(r.deal_amount)+" MRR" : ""}</span>` : esc(r.deal_stage || (r.deal_id ? "Deal" : "Not booked"));
         const stage = r.deal_id ? link(HSD(r.deal_id), stTxt, "ad-a") : stTxt;
-        const opens = [r.hs_id ? link(HSC(r.hs_id), "HubSpot") : "", r.deal_id ? link(HSD(r.deal_id), "Deal") : "", r.ghl_id ? link(GHL(r.ghl_id), "GHL") : ""].filter(Boolean).join(" · ") || `<span class="ad-note">not in HubSpot/GHL</span>`;
-        return `<tr><td>${name}<small>${esc(r.email || r.domain || "")}</small></td><td>${nice(r.lead_date)}<small>${esc(CH[r.ch].label)}${r.partial ? " · partial" : ""}</small></td>` +
+        const extra = r.ghl_id ? " · "+link(GHL(r.ghl_id), "GHL") : (!r.hs_id ? " · not in HubSpot/GHL" : "");
+        return `<tr><td>${name}<small>${esc(r.email || r.domain || "")}${extra}</small></td><td>${nice(r.lead_date)}<small>${esc(CH[r.ch].label)}${r.partial ? " · partial" : ""}</small></td>` +
           `<td>${stage}<small>${esc(steps.join(" → "))}</small></td><td>${esc(r.msp_check || "Not checked")}</td>` +
-          `<td class="ad-camp">${esc(r.campaign || r.form || "")}<small>${esc(r.ad_name || r.form_detail || "")}</small></td><td>${opens}</td></tr>`; }).join("")
+          `<td class="ad-camp">${esc(r.campaign || r.form || "")}<small>${esc(r.ad_name || r.form_detail || "")}</small></td></tr>`; }).join("")
       }</tbody></table></div>`;
     const d = $("adDlg"); if(!d.open) d.showModal();
   }

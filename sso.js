@@ -7,7 +7,7 @@
   var PAGES = { bdr: ['bdr.html', 'BDR tracker'], ae: ['ae.html', 'AE tracker'], cst: ['cst.html', 'CST tracker'], leaderboard: ['leaderboard-auto.html', 'Leaderboard'], reporting: ['reporting.html', 'Sales L10'], revops: ['revops.html', 'RevOps L10'], ads: ['ads.html', 'Ads'], hygiene: ['hygiene.html', 'CRM Hygiene'] }; // auto leaderboard (HubSpot-driven, daily); Max's leaderboard.html still reachable by URL
   var ORDER = ['bdr', 'ae', 'cst', 'leaderboard', 'reporting', 'revops', 'ads', 'hygiene']; // reporting (Sales L10) + revops (RevOps L10): admins always, others when ticked on the Access page (11-11); hygiene = only whoever jf-sso's roster grants 'hygiene' to
   // each page has its own access key; the Access page itself is for the admin role only (11-11: L10s became grantable per person)
-  function can(u, k) { if (k === 'ads') k = 'reporting'; /* 12-14 Ads page: same people as the Sales L10 (its data endpoint checks the same) */ return k === 'access' ? u.role === 'admin' : u.access.indexOf(k) !== -1; }
+  function can(u, k) { /* 12-14 Ads page has its own 'ads' tick on the Access page (admins always) */ return k === 'access' ? u.role === 'admin' : u.access.indexOf(k) !== -1; }
 
   function get() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
   function set(t) { try { localStorage.setItem(KEY, t); } catch (e) {} }

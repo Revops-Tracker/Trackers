@@ -122,7 +122,7 @@
     <div class="ad-tiles" id="adTiles"></div>
     <h2 class="ad-h">By channel</h2><div id="adCh"></div>
     <h2 class="ad-h">MSP check, by channel</h2><div id="adMsp"></div>
-    <h2 class="ad-h">Meta leads, by how they came in</h2><p class="ad-note">Lead form = Meta's own instant form inside Facebook/Instagram. The others clicked a Meta ad and filled a form on our site. Spend can't be split this way: the same campaigns send people to both.</p><div id="adEntry"></div>
+    <h2 class="ad-h">Meta leads, by how they came in</h2><p class="ad-note">Meta instant form = filled the form inside Facebook/Instagram. Form on our website = clicked a Meta ad and filled our form on the landing page (which form version was live is listed under it). Spend can't be split this way: the same campaigns send people to both.</p><div id="adEntry"></div>
     <h2 class="ad-h">By campaign</h2><p class="ad-note" id="adCampNote"></p><div id="adCamp"></div>
     <h2 class="ad-h">Since Jan 1, by month</h2>
     <div class="ad-chart" id="adChart"></div><div class="ad-key" id="adKey"></div><div id="adMonths"></div>
@@ -134,7 +134,7 @@
       <p><b>Booked</b> = a deal was created for the lead. <b>Discovery held</b> = the show-up engine says they showed (first time, moved or came back), with approved corrections. <b>Design / audit</b> = design booked (old process) or audit booked (3-call close). <b>Prop review</b> = proposal review held. <b>CST interested</b> = the deal sits in the CST Interested Prospect stage now. <b>Won</b> = the deal is Closed Won; MRR is its amount in US dollars.</p>
       <p><b>Cost per lead / MSP lead / booked call / discovery</b> = spend ÷ that count, in Canadian dollars. <b>Cost per close</b> = spend converted to US dollars at the rate shown ÷ closes, so it compares with MRR. Closes come weeks after the spend: read cost per close over a quarter or more, not a week.</p>
       <p><b>Meta campaign</b> is only known for Meta lead form leads (the form carries it). VSL and website leads from Meta ads show as "campaign not on the lead".</p>
-      <p><b>How the lead came in</b> (Meta only): <i>Meta lead form</i> = the lead filled Meta's instant form (it reached us through the Meta lead-form feed, even if they booked a call afterwards). Otherwise the form on our site decides: ROASForm, a VSL landing page or the Growth Session landing page. <i>Other / not recorded</i> = Meta first touch but no form on record (e.g. booked straight from a calendar link).</p>
+      <p><b>How the lead came in</b> (Meta only): <i>Meta lead form</i> = the lead filled Meta's instant form (it reached us through the Meta lead-form feed, even if they booked a call afterwards). <i>Form on our website</i> = any form on our own pages. The form itself changed during the year (a GHL form in January, the GHL VSL survey from Jan 30, ROASForm from the summer), which is why the versions are listed under the row; the lead record doesn't say which page the form was on. <i>No form on record</i> = Meta first touch but no form captured (e.g. booked straight from a calendar link).</p>
     </div></details>
   </div>
   <dialog id="adDlg" class="ad-dlg"><form method="dialog"><div class="ad-dlg-h"><div><b id="adDlgT"></b><div class="ad-note" id="adDlgS"></div></div><button class="btn ghost" aria-label="Close">✕</button></div></form><div id="adDlgL"></div></dialog>`);
@@ -279,16 +279,14 @@
     renderMonths();
   }
 
-  // Meta leads split by entry point: Meta instant form vs our own landing pages
-  const ENTRY = [
-    ["Meta lead form (instant form)", r => !!r.in_meta],
-    ["ROASForm (site form)", r => !r.in_meta && /^ROASForm$/i.test(r.form||"")],
-    ["VSL landing page", r => !r.in_meta && /VSL/i.test(r.form||"")],
-    ["Growth Session landing page", r => !r.in_meta && /GROWTH SESSION LP/i.test(r.form||"")],
-  ];
-  const entryOf = r => (ENTRY.find(e => e[1](r)) || ["Other / not recorded"])[0];
+  // Meta leads split by entry point: Meta instant form vs a form on our website vs no form on record.
+  // The website form changed over the year (GHL "Growth Session" form in Jan -> GHL "VSL Survey" Jan 30-Oct -> ROASForm), but it is the same step,
+  // and the form name says nothing about which page it sat on, so it is one row; the versions are listed under it.
+  const WEB = "Form on our website", NOFORM = "No form on record (calendar / other)";
+  const entryOf = r => r.in_meta ? "Meta instant form" : (r.form && !/^(Facebook|Calendly)$/i.test(r.form.trim())) ? WEB : NOFORM;
+  const formVer = r => /^ROASForm$/i.test(r.form||"") ? "ROASForm" : /VSL Survey/i.test(r.form||"") ? "GHL VSL survey" : /GROWTH SESSION/i.test(r.form||"") ? "GHL form (Jan)" : (r.form||"").trim();
   function renderEntry(p, pv){
-    const names = [...ENTRY.map(e => e[0]), "Other / not recorded"];
+    const names = ["Meta instant form", WEB, NOFORM];
     const L = leadsIn(p.s, p.e).filter(r => r.ch==="meta"), B = pv ? leadsIn(pv.s, pv.e).filter(r => r.ch==="meta") : null;
     if(!L.length && !(B && B.length)){ $("adEntry").innerHTML = `<p class="ad-note">No Meta leads in this period.</p>`; return; }
     const cols = [["Leads", s => num(s.L, "Leads")], ["Share", (s, all) => pct(s.L.length, all)], ["Confirmed MSP", s => num(s.msp, "Confirmed MSP")], ["MSP hit rate", s => pct(s.msp.length, s.L.length)],
@@ -297,7 +295,7 @@
     const rows = names.map(n => ({n, s:stats(L.filter(r => entryOf(r)===n), null), b:B ? B.filter(r => entryOf(r)===n).length : null})).filter(x => x.s.L.length || x.b);
     const all = stats(L, null);
     $("adEntry").innerHTML = `<div class="ad-tw"><table class="ad-t"><thead><tr><th>How the lead came in</th>${cols.map(c => `<th>${c[0]}</th>`).join("")}</tr></thead><tbody>${
-      rows.map(x => `<tr><td>${esc(x.n)}${S.cmp && x.b!=null ? `<small>before: ${fmt(x.b)} leads</small>` : ""}</td>${cols.map(c => `<td>${c[1](x.s, L.length)}</td>`).join("")}</tr>`).join("")
+      rows.map(x => `<tr><td>${esc(x.n)}${x.n===WEB && x.s.L.length ? `<small>${esc(Object.entries(x.s.L.reduce((a, r) => (a[formVer(r)] = (a[formVer(r)]||0) + 1, a), {})).sort((a, b) => b[1]-a[1]).map(([k, v]) => k+" "+v).join(" · "))}</small>` : ""}${S.cmp && x.b!=null ? `<small>before: ${fmt(x.b)} leads</small>` : ""}</td>${cols.map(c => `<td>${c[1](x.s, L.length)}</td>`).join("")}</tr>`).join("")
       }<tr class="tot"><td>All Meta</td>${cols.map(c => `<td>${c[1](all, L.length)}</td>`).join("")}</tr></tbody></table></div>`;
   }
 

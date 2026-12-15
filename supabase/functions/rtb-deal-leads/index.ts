@@ -12,8 +12,8 @@
 // the company's Last Contacted on every refresh (no 60-day limit, no wait for the 7:45 feed). Snapshot refreshes after 10 min.
 //   POST /snooze {deal_id, days 1-180, reason}  /unsnooze {deal_id}  (signed-in roster member; table rtb_deal_snooze).
 //   An active snooze hides the deal (state snoozed); when it ends the deal is back as open unless touched since.
-// 12-01 later (Vianney): missed deals wait 24 h in the stage (state waiting); other open stages: changed within 45 days of the
-//   latest hit = live (state live_ae, AE only); else stalled (bucket stale_deal) under the booker BDR with ae_name to talk to.
+// 12-01 later (Vianney): missed deals wait 24 h in the stage (state waiting); other open stages: changed within 60 days (45 until 12-15) of the
+//   latest hit, or logged live_deal by RTB Step 2 (real exchange with the AE in 60 days) = live (state live_ae, AE only); else stalled (bucket stale_deal) under the booker BDR with ae_name to talk to.
 //   The Historical / Re-engage flag is no longer a category.
 // 12-01 later (Vianney: "any pings need to go to the BDR AND go on their tracker"): lost / Long Term Pipeline / new-company hits
 //   (last 30 days) are listed too, once company TVL Due = Done (state pending_tvl until then), under the company owner BDR.
@@ -43,7 +43,7 @@ const BDR_OWNERS: Record<string, string> = { "93657006": "Issa Hattar", "1866878
 const AE_OWNERS: Record<string, string> = { "42864102": "Dipen Mistry" };
 const OWNER_NAMES: Record<string, string> = { ...BDR_OWNERS, ...AE_OWNERS };
 const MISSED_STAGES = new Set(["1244461173", "1256074312"]);   // Reschedule Needed, Proposal No-Show
-const LIVE_STAGE_DAYS = 45;
+const LIVE_STAGE_DAYS = 60;   // 12-15 (Vianney): was 45
 // HubSpot call dispositions (hs_call_disposition GUID prefixes, portal 1905790)
 const FINAL_DISP: Record<string, string> = { "9a63d3a0": "Not Interested", "a44df67d": "Not In Swimlane", "973e0adf": "Do Not Contact", "86318264": "CST Pipeline" };
 const NO_CONNECT_DISP = new Set(["73a0d17f", "9d9162e7", "b2cf5968", "a4c4c377", "17b47fee", "69638342", "a0e82f0b", "1a79b315",
@@ -220,7 +220,7 @@ async function refresh() {
       touchBy = null;
     }
     // 12-01 (Vianney): missed (Reschedule Needed / Proposal No-Show) shows after 24 h in the stage. Any other open stage:
-    // stage changed within 45 days of the latest hit = live (AE only, not on this panel); otherwise stalled = this panel
+    // stage changed within 60 days of the latest hit, or a live_deal hit = live (AE only, not on this panel); otherwise stalled = this panel
     // under the BDR who booked it (then deal owner / company owner if a BDR), with the AE to talk to first.
     // 12-01 later (Vianney): every BDR ping is on the panel. Lost / Long Term Pipeline / new-company hits (last 30 days) show
     // once the company's TVL Due is Done (contacts uploaded = the BDR was pinged), under the company owner BDR.
@@ -242,7 +242,7 @@ async function refresh() {
       waiting =!isNaN(entered) && Date.now() - entered < 24 * 3600 * 1000;
     } else if (stage && !CLOSED.has(stage)) {
       const hitStart = Date.parse(lastHit + "T00:00:00-05:00");
-      live = !isNaN(entered) && hitStart - entered <= LIVE_STAGE_DAYS * 864e5;
+      live = hitBucket === "live_deal" || (!isNaN(entered) && hitStart - entered <= LIVE_STAGE_DAYS * 864e5);
       panelOwner = pinged || booker || (BDR_OWNERS[owner] ? owner : BDR_OWNERS[coOwner] ? coOwner : owner);
       aeName = AE_OWNERS[owner] ?? AE_OWNERS[coOwner] ?? Object.values(AE_OWNERS)[0] ?? null;
     }

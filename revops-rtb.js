@@ -33,7 +33,7 @@ const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","
 /* how each HubSpot bucket is handed to a rep (same rule as the RTB engine v3, Step 2 R3aV88O9ze7MLnGQ) */
 const BUCKETS = [
   {k:"missed_deal",   label:"Missed meeting deal",       how:"dm",  tip:"Open deal in Reschedule Needed or Proposal No-Show. The BDR is DMed at the hit to rebook."},
-  {k:"stale_deal",    label:"Stalled deal",              how:"dm",  tip:"Open AE-stage deal past the live window (disco over 45 days, no call, meeting or email in 30). DMed at the hit."},
+  {k:"stale_deal",    label:"Stalled deal",              how:"dm",  tip:"Open AE-stage deal past the live window: no stage change and no prospect reply, held meeting or connected call with the AE in 60 days (45-day stage rule before Dec 15). DMed at the hit."},
   {k:"reengage_deal", label:"Re-engage deal",            how:"dm",  tip:"Open deal tagged Historical / Re-engage. Its BDR is DMed at the hit."},
   {k:"live_deal",     label:"Live deal (AE)",            how:"dm",  tip:"Open deal inside the live window. The AE is DMed at the hit. Left out of hit → booked."},
   {k:"net_new",       label:"Net new",                   how:"tvl", tip:"Not in HubSpot. Waits for TVL (contacts verified), then a BDR gets it in the digest."},

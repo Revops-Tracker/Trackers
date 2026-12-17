@@ -159,7 +159,7 @@
     <div class="sec-head" style="margin:22px 0 8px"><div class="ib-h" style="margin:0">By lead source (first touch)</div>
       <label class="ib-pick">Rep <select id="bdRep"></select></label></div>
     <div class="table-wrap" id="bdBySource"></div>
-    <details class="how"><summary>How this is counted</summary><div>Every call a BDR booked (current BDRs, CloseBot and former BDRs), whatever the lead source. <b>CloseBot</b> (the AI that books inbound leads by chat / SMS) counts as its own BDR here; <b>Inbound (lead booked themselves)</b> is only leads who booked with no one's help. <b>Lead source</b> = the deal's first-touch UTM: cold call, RTB hit, or an inbound channel (an inbound lead a BDR converted). Pick a rep to see their sources. Inbound leads a BDR booked also appear in the Inbound section below, under "Booked by BDRs". Click any number to see the deals.</div></details>
+    <details class="how"><summary>How this is counted</summary><div>Every call a BDR booked (current BDRs, CloseBot, the AI Voice Agent and former BDRs), whatever the lead source. <b>CloseBot</b> (the AI that books inbound leads by chat / SMS) and the <b>AI Voice Agent</b> (the AI that books them by phone) each count as their own BDR here; <b>Inbound (lead booked themselves)</b> is only leads who booked with no one's help. <b>Lead source</b> = the deal's first-touch UTM: cold call, RTB hit, or an inbound channel (an inbound lead a BDR converted). Pick a rep to see their sources. Inbound leads a BDR booked also appear in the Inbound section below, under "Booked by BDRs". Click any number to see the deals.</div></details>
   </section>
 
   <section id="ibSec" class="l10-sec" data-tab="ib" hidden>
@@ -169,7 +169,7 @@
         <div class="seg" id="ibWho" role="group" aria-label="Booked by">
           <button data-w="all" aria-pressed="true">All inbound leads</button>
           <button data-w="self" aria-pressed="false">Lead booked themselves</button>
-          <button data-w="bdr" aria-pressed="false">Booked by BDRs / CloseBot</button>
+          <button data-w="bdr" aria-pressed="false">Booked by BDRs / CloseBot / AI Voice</button>
         </div>
         <div class="seg" id="ibKind" role="group" aria-label="Period">
           <button data-k="week" aria-pressed="false">Week</button>
@@ -188,7 +188,7 @@
     <div class="table-wrap" id="ibByChannel"></div>
     <div class="ib-h">By who booked the call</div>
     <div class="table-wrap" id="ibByPath"></div>
-    <details class="how"><summary>How this is counted</summary><div><b>Inbound lead</b> = the deal's first touch is an inbound channel (form, ad, chat, organic…), or the lead booked the call themselves / through CloseBot. This includes inbound leads a BDR booked. An <b>RTB hit</b> first touch counts as outbound (it is an intent signal, not the lead reaching out). Use <b>Booked by</b> to split self-booked / CloseBot from BDR-booked. <b>Outbound calls</b> (grey) are there for comparison: cold-call and RTB leads a BDR booked. Same definitions everywhere: <b>Books</b> = new calls counted on the day they were booked; <b>Runs due</b> = calls whose slot came up; <b>Overall show</b> = calls held ÷ calls due (per call: a no-show that is rebooked and held = 2 calls, 1 held); <b>Recovery</b> = deals that missed a call and were held at a later slot ÷ deals that missed a call; <b>1st-time show</b> = held at the first slot ÷ new books whose first slot has passed, shown three ways: <b>excl. our cancels</b> (the headline: calls we pulled, e.g. not an MSP or DQ, are left out), <b>all</b> (nothing left out) and <b>excl. their cancels</b> (prospect cancels and reschedules before the call are left out). A booking moved before its first slot counts as a cancel. Who cancelled is decided by the who-cancelled check (open a deal and click <i>Why?</i>); <b>cancelled ahead, who unknown</b> stays in every view as a miss until someone picks ours or theirs. </div></details>
+    <details class="how"><summary>How this is counted</summary><div><b>Inbound lead</b> = the deal's first touch is an inbound channel (form, ad, chat, organic…), or the lead booked the call themselves / through CloseBot / the AI Voice Agent. This includes inbound leads a BDR booked. An <b>RTB hit</b> first touch counts as outbound (it is an intent signal, not the lead reaching out). Use <b>Booked by</b> to split self-booked / CloseBot from BDR-booked. <b>Outbound calls</b> (grey) are there for comparison: cold-call and RTB leads a BDR booked. Same definitions everywhere: <b>Books</b> = new calls counted on the day they were booked; <b>Runs due</b> = calls whose slot came up; <b>Overall show</b> = calls held ÷ calls due (per call: a no-show that is rebooked and held = 2 calls, 1 held); <b>Recovery</b> = deals that missed a call and were held at a later slot ÷ deals that missed a call; <b>1st-time show</b> = held at the first slot ÷ new books whose first slot has passed, shown three ways: <b>excl. our cancels</b> (the headline: calls we pulled, e.g. not an MSP or DQ, are left out), <b>all</b> (nothing left out) and <b>excl. their cancels</b> (prospect cancels and reschedules before the call are left out). A booking moved before its first slot counts as a cancel. Who cancelled is decided by the who-cancelled check (open a deal and click <i>Why?</i>); <b>cancelled ahead, who unknown</b> stays in every view as a miss until someone picks ours or theirs. </div></details>
   </section>
 
   <section id="clSec" class="l10-sec" data-tab="cl" hidden>
@@ -369,7 +369,8 @@ const RTB_UTM = "Inbound - RTB Hit";
 const isBdrBooked = r => !!r.booker && !NOT_A_BDR.has(r.booker) && !CUR_AE.has(r.booker);
 // 12-10 (Vianney): on the Sales L10 People views CloseBot is its own BDR, not lumped in with leads who booked themselves
 const CB_BOOKER = "CloseBot AI";
-const isBdrOrCB = r => isBdrBooked(r) || r.booker===CB_BOOKER;
+const AV_BOOKER = "AI Voice Agent";   // 12-17: Violet (phone) gets its own row next to CloseBot so the two can be compared
+const isBdrOrCB = r => isBdrBooked(r) || r.booker===CB_BOOKER || r.booker===AV_BOOKER;
 const isInbLead = r => NOT_A_BDR.has(r.booker) || (/^Inbound - /.test(r.utm||"") && r.utm!==RTB_UTM);   // RTB hit = outbound
 const repOf = r => CUR_BDR.has(r.booker) ? r.booker : FORMER;
 const srcName = u => u===NO_UTM ? "No UTM" : u.replace(/^(Inbound|Outbound) - /,"");
@@ -447,9 +448,10 @@ function bkPeriodUI(sec){
 function renderBdrBreakdown(){
   const st = L10.bd; st.rows = {};
   const p = bkPeriodUI("bd");
-  const team = bkRow("bd", "team", "BDR team (incl. CloseBot)", isBdrOrCB, "tot");
+  const team = bkRow("bd", "team", "BDR team (incl. CloseBot + AI Voice)", isBdrOrCB, "tot");
   const reps = [...BDRS.map(b=>bkRow("bd", b.key, b.name, r=>isBdrBooked(r) && r.booker===b.key)),
                 bkRow("bd", "cb", "CloseBot", r=>r.booker===CB_BOOKER),
+                bkRow("bd", "av", "AI Voice Agent", r=>r.booker===AV_BOOKER),
                 bkRow("bd", "former", "Former BDRs", r=>isBdrBooked(r) && !CUR_BDR.has(r.booker))];
   const shown = reps.filter(r=>r.key!=="former" || formerHasData(bkStats(r,p)));
   const inb = bkRow("bd", "inb", "Inbound (lead booked themselves)", r=>r.booker==="Inbound", "bench");
@@ -470,7 +472,7 @@ function renderInboundBreakdown(){
   const p = bkPeriodUI("ib");
   document.querySelectorAll("#ibWho button").forEach(b=>b.setAttribute("aria-pressed", b.dataset.w===st.who));
   const whoOk = st.who==="self" ? (r=>r.booker==="Inbound") : st.who==="bdr" ? isBdrOrCB : (r=>NOT_A_BDR.has(r.booker) || isBdrBooked(r));
-  const whoName = {all:"All inbound leads", self:"Inbound: lead booked themselves", bdr:"Inbound leads booked by BDRs / CloseBot"}[st.who];
+  const whoName = {all:"All inbound leads", self:"Inbound: lead booked themselves", bdr:"Inbound leads booked by BDRs / CloseBot / AI Voice"}[st.who];
   const base = r => isInbLead(r) && whoOk(r);
   const all = bkRow("ib", "all", whoName, base, "tot");
   const out = bkRow("ib", "out", "Outbound calls (for comparison)", r=>isBdrBooked(r) && !isInbLead(r), "bench");
@@ -481,6 +483,7 @@ function renderInboundBreakdown(){
   document.getElementById("ibByChannel").innerHTML = bkTable("ib", ch.length ? [...ch, all, out] : [], p);
   const paths = [bkRow("ib", "self", "Lead booked themselves", r=>isInbLead(r) && r.booker==="Inbound"),
                  bkRow("ib", "cb", "Booked by CloseBot", r=>isInbLead(r) && r.booker===CB_BOOKER),
+                 bkRow("ib", "av", "Booked by AI Voice Agent", r=>isInbLead(r) && r.booker===AV_BOOKER),
                  ...BDRS.map(b=>bkRow("ib", "p:"+b.key, "Booked by "+b.name.split(" ")[0], r=>isInbLead(r) && r.booker===b.key)),
                  bkRow("ib", "p:former", "Booked by former BDRs", r=>isInbLead(r) && isBdrBooked(r) && !CUR_BDR.has(r.booker))]
     .filter(r=>r.key!=="p:former" || formerHasData(bkStats(r,p)));

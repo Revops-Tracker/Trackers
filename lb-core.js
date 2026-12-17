@@ -108,7 +108,7 @@ document.currentScript.insertAdjacentHTML("beforebegin", `
       <div class="tr-tip" id="trTip"></div>
     </div>
     <div class="table-wrap" id="trTableWrap" hidden></div>
-    <div class="legend">Each bar is split by who booked the deal. <b>BDRs only</b> = Brandon, Issa and former BDRs. <b>Inbound</b> = calls with no BDR (booked by the lead) plus CloseBot; under Inbound the bars are split by the deal's first-touch UTM source (pick one to see it alone, split into lead-booked vs CloseBot). Sources outside the main six are grouped as Other sources (hover the legend to see them). AE-booked calls only show under All sources. The number on top is the total. Closes and MRR are by close date. Click a coloured block to see the deals. * = period not finished or cut by the range.</div>
+    <div class="legend">Each bar is split by who booked the deal. <b>BDRs only</b> = Brandon, Issa and former BDRs. <b>Inbound</b> = calls with no BDR (booked by the lead) plus CloseBot and the AI Voice Agent; under Inbound the bars are split by the deal's first-touch UTM source (pick one to see it alone, split into lead-booked vs CloseBot vs AI Voice Agent). Sources outside the main six are grouped as Other sources (hover the legend to see them). AE-booked calls only show under All sources. The number on top is the total. Closes and MRR are by close date. Click a coloured block to see the deals. * = period not finished or cut by the range.</div>
   </section>
 </div>
 
@@ -258,7 +258,7 @@ const AE_RANK = [
   {id:"show", label:"Overall show",     goal:null,  fmt:"pct",   f:t=>t.show,          list:"due"},
 ];
 const DATA_FROM = "2026-01-01";   // history backfilled from Jan 1 2026 (was Jul 1 until 2026-11-11)
-const NOT_A_BDR = new Set(["Inbound","CloseBot AI"]);
+const NOT_A_BDR = new Set(["Inbound","CloseBot AI","AI Voice Agent"]);   // 12-17: AI Voice Agent = Violet, the phone booker (treated like CloseBot)
 // Reps who have left (e.g. Jules, Hannah, Armin in Q3; Erich in Oct) are not shown by name: their numbers roll up into one "Former reps" bucket.
 const FORMER = "Former reps", OTHER = "Other", INB_ALL = "All inbound", WHO_ALL = "Everyone";
 const PRED = new Map();   // Sales L10 breakdown rows: person key -> predicate on a record
@@ -1009,6 +1009,7 @@ const TR_SOURCES = [
   {key:FORMER,            name:"Former BDRs", g:"bdr",     c:"var(--s7)"},
   {key:"Inbound",         name:"Inbound",     g:"inbound", c:"var(--s4)"},
   {key:"CloseBot AI",     name:"CloseBot",    g:"inbound", c:"var(--s5)"},
+  {key:"AI Voice Agent",  name:"AI Voice Agent", g:"inbound", c:"var(--s2)"},
   {key:OTHER,             name:"AE-booked",   g:"other",   c:"var(--s6)"},
 ];
 const TR_UTM = REPORTING ? [

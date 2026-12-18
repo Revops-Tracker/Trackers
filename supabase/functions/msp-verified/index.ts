@@ -1,8 +1,11 @@
 // msp-verified: how many HubSpot companies sit in each state of the Company. Verified MSP property
 // (company_verified_msp): TVL Verified, MSP Verified, To Do. Read only; nothing here writes to HubSpot.
+// MSP Verified (total) = every domain in the Supabase "Confirmed MSPs" table, plus every HubSpot company tagged
+// TVL Verified / MSP Verified that is not already in that table (anything TVL'd is also MSP verified).
 // verify_jwt=false: own auth, same as rtb-deal-leads (jf-sso session token, sso_roster re-read on every call).
-//   GET /summary   {ok, counts:{tvl_verified, msp_verified, to_do}, total, asOf}   any signed-in roster member.
-// Counts are cached for 5 minutes per function instance; ?fresh=1 skips the cache.
+//   GET /summary   {ok, counts:{tvl_verified, msp_verified, to_do}, total, msp_verified_total, confirmed_table, hub_in_confirmed, asOf}
+//                  any signed-in roster member.
+// Cached for 30 minutes per function instance (the union walks every verified HubSpot company); ?fresh=1 skips the cache.
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SRK = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -10,7 +13,7 @@ const HS_TOKEN = Deno.env.get("Revops CRM Hygiene") ?? Deno.env.get("HUBSPOT_TOK
 const HS = "https://api.hubapi.com";
 const PROP = "company_verified_msp";
 const STATES: Array<[string, string]> = [["tvl_verified", "TVL Verified"], ["msp_verified", "MSP Verified"], ["to_do", "To Do"]];
-const CACHE_MS = 5 * 60 * 1000;
+const CACHE_MS = 30 * 60 * 1000;
 
 const ORIGIN_OK = [/^https?:\/\/localhost(:\d+)?$/, /^https:\/\/revops-tracker\.github\.io$/, /^https:\/\/([a-z0-9-]+\.)*jumpfactor\.(net|co)$/];
 function cors(req: Request): Record<string, string> {
@@ -41,6 +44,14 @@ async function rest(path: string) {
   if (!res.ok) throw new Error("db " + res.status + ": " + text);
   return text ? JSON.parse(text) : null;
 }
+async function rpc(fn: string, args: unknown) {
+  const res = await fetch(SUPABASE_URL + "/rest/v1/rpc/" + fn, {
+    method: "POST", headers: { apikey: SRK, Authorization: "Bearer " + SRK, "Content-Type": "application/json" }, body: JSON.stringify(args),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error("rpc " + fn + " " + res.status + ": " + text.slice(0, 200));
+  return text ? JSON.parse(text) : null;
+}
 async function signedIn(req: Request) {
   const m = (req.headers.get("authorization") ?? "").match(/^Bearer (.+)$/);
   const p = m ? await verify(m[1]) : null;
@@ -58,6 +69,32 @@ async function countState(value: string): Promise<number> {
   return Number((await res.json()).total ?? 0);
 }
 
+// Every HubSpot company tagged TVL Verified or MSP Verified, domains only. Pages by hs_object_id because search caps at 10,000 results.
+async function verifiedDomains(): Promise<string[]> {
+  const out: string[] = [];
+  let last = "0";
+  for (let page = 0; page < 200; page++) {
+    let res: Response | null = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      res = await fetch(HS + "/crm/v3/objects/companies/search", {
+        method: "POST", headers: { Authorization: "Bearer " + HS_TOKEN, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filterGroups: [{ filters: [{ propertyName: PROP, operator: "IN", values: ["TVL Verified", "MSP Verified"] }, { propertyName: "hs_object_id", operator: "GT", value: last }] }],
+          sorts: [{ propertyName: "hs_object_id", direction: "ASCENDING" }], limit: 200, properties: ["domain"],
+        }),
+      });
+      if (res.status !== 429 && res.status < 500) break;
+      await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+    }
+    if (!res || !res.ok) throw new Error("HubSpot " + (res?.status ?? "?") + ": " + ((await res?.text()) ?? "").slice(0, 200));
+    const rows: Array<{ id: string; properties: { domain?: string | null } }> = (await res.json()).results ?? [];
+    for (const r of rows) { const d = (r.properties?.domain ?? "").trim(); if (d) out.push(d); }
+    if (rows.length < 200) break;
+    last = rows[rows.length - 1].id;
+  }
+  return out;
+}
+
 let cache: { at: number; body: Record<string, unknown> } | null = null;
 
 Deno.serve(async (req) => {
@@ -72,8 +109,20 @@ Deno.serve(async (req) => {
       const vals = await Promise.all(STATES.map(([, v]) => countState(v)));
       const counts: Record<string, number> = {};
       STATES.forEach(([k], i) => { counts[k] = vals[i]; });
-      const body = { ok: true, counts, total: vals.reduce((a, b) => a + b, 0), asOf: new Date().toISOString() };
-      cache = { at: Date.now(), body };
+      const hubVerified = (counts.tvl_verified ?? 0) + (counts.msp_verified ?? 0);
+      // The union is best effort: if it fails the card falls back to the HubSpot-tagged counts instead of erroring.
+      let mspTotal = hubVerified, confirmed = 0, inConfirmed = 0, unionError: string | null = null;
+      try {
+        const u = await rpc("msp_verified_union", { tvl_domains: await verifiedDomains() });
+        confirmed = Number(u.confirmed); inConfirmed = Number(u.hub_in_confirmed);
+        // HubSpot-verified companies already in the Confirmed MSPs table are not counted twice; ones with no domain count as extra.
+        mspTotal = confirmed + Math.max(0, hubVerified - inConfirmed);
+      } catch (e) { unionError = String((e as Error).message ?? e); }
+      const body = {
+        ok: true, counts, total: vals.reduce((a, b) => a + b, 0), msp_verified_total: mspTotal,
+        confirmed_table: confirmed, hub_in_confirmed: inConfirmed, union_error: unionError, asOf: new Date().toISOString(),
+      };
+      if (!unionError) cache = { at: Date.now(), body };
       return json(req, body);
     }
     return json(req, { ok: false, error: "not found" }, 404);

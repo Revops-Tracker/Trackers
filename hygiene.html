@@ -247,7 +247,7 @@
       <h2>Verified MSP status (HubSpot Company. Verified MSP)</h2>
       <p class="section-sub" id="vmNote">Loading…</p>
       <div class="vm-wrap">
-        <div class="vm-donut"><canvas id="mspVerifiedChart"></canvas><div class="vm-center"><div class="vm-total" id="vmTotal">–</div><div class="vm-sub">tagged</div></div></div>
+        <div class="vm-donut"><canvas id="mspVerifiedChart"></canvas><div class="vm-center"><div class="vm-total" id="vmTotal">–</div><div class="vm-sub">companies</div></div></div>
         <div class="vm-legend" id="vmLegend"></div>
       </div>
     </div>
@@ -766,22 +766,25 @@ function loadVerifiedMsp() {
   return fetch(base + "/summary", { headers: { Authorization: "Bearer " + tok }, cache: "no-store" })
     .then(function (r) { return r.json().then(function (j) { if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status)); return j; }); })
     .then(function (j) {
-      // Anything TVL Verified is also MSP Verified: the MSP Verified legend number is TVL + MSP.
-      // The donut slice for MSP Verified is only the not-yet-TVL'd part, so the slices stay disjoint.
-      var c = j.counts || {}, tvlN = c.tvl_verified || 0, mspOnlyN = c.msp_verified || 0;
+      // MSP Verified = every domain in the Supabase Confirmed MSPs table + every HubSpot-tagged TVL/MSP Verified company
+      // (anything TVL Verified is also MSP Verified). The function does the dedupe and returns msp_verified_total.
+      // The donut slice for MSP Verified is only the part that is not TVL Verified, so the slices stay disjoint.
+      var c = j.counts || {}, tvlN = c.tvl_verified || 0;
+      var mspN = (typeof j.msp_verified_total === "number") ? j.msp_verified_total : tvlN + (c.msp_verified || 0);
+      mspN = Math.max(mspN, tvlN);
       var rows = [
         { name: "TVL Verified", def: "Already TVL'd", color: cssVar("--accent"), legendN: tvlN, chartN: tvlN },
-        { name: "MSP Verified", def: "Every confirmed MSP, includes TVL Verified", color: cssVar("--good"), legendN: tvlN + mspOnlyN, chartN: mspOnlyN },
+        { name: "MSP Verified", def: "Confirmed MSPs table + TVL Verified", color: cssVar("--good"), legendN: mspN, chartN: mspN - tvlN },
         { name: "To Do", def: "Not an obvious non-MSP, still to go through the scrubber", color: cssVar("--warn"), legendN: c.to_do || 0, chartN: c.to_do || 0 },
       ];
-      var total = j.total || 0;
+      var total = rows.reduce(function (a, r) { return a + r.chartN; }, 0);
       document.getElementById("vmTotal").textContent = total.toLocaleString();
       document.getElementById("vmLegend").innerHTML = rows.map(function (r) {
         var n = r.legendN, pct = total ? Math.round((n / total) * 1000) / 10 : 0;
         return '<div class="vm-row"><span class="vm-dot" style="background:' + r.color + '"></span><div><div class="vm-name">' + esc(r.name) +
           '</div><div class="vm-def">' + esc(r.def) + '</div></div><div class="vm-num">' + n.toLocaleString() + '<span class="vm-pct">' + pct + '%</span></div></div>';
       }).join("");
-      note.textContent = "Live from HubSpot, as of " + fmtDate(j.asOf) + ". Companies with no value yet are not counted.";
+      note.textContent = "Live from HubSpot and the Confirmed MSPs table, as of " + fmtDate(j.asOf) + ". Companies with no value yet are not counted.";
       if (verifiedChart) verifiedChart.destroy();
       verifiedChart = new Chart(document.getElementById("mspVerifiedChart").getContext("2d"), {
         type: "doughnut",

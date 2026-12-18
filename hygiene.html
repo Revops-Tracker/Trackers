@@ -767,13 +767,17 @@ function loadVerifiedMsp() {
     .then(function (r) { return r.json().then(function (j) { if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status)); return j; }); })
     .then(function (j) {
       var rows = [
-        { k: "tvl_verified", name: "TVL Verified", def: "Already TVL'd", color: cssVar("--accent") },
-        { k: "msp_verified", name: "MSP Verified", def: "Confirmed MSP by the scrubber, not TVL'd yet", color: cssVar("--good") },
+        { k: "tvl_verified", name: "TVL Verified", def: "Already TVL'd (counts as MSP Verified too)", color: cssVar("--accent") },
+        { k: "msp_verified", name: "MSP Verified, not TVL'd yet", def: "Confirmed MSP by the scrubber, not TVL'd yet", color: cssVar("--good") },
         { k: "to_do", name: "To Do", def: "Not an obvious non-MSP, still to go through the scrubber", color: cssVar("--warn") },
       ];
       var total = j.total || 0;
+      // Anything TVL Verified is also MSP Verified, so the MSP Verified headline is TVL + MSP (the donut slices stay disjoint).
+      var mspAll = (j.counts.tvl_verified || 0) + (j.counts.msp_verified || 0);
+      var mspAllPct = total ? Math.round((mspAll / total) * 1000) / 10 : 0;
       document.getElementById("vmTotal").textContent = total.toLocaleString();
-      document.getElementById("vmLegend").innerHTML = rows.map(function (r) {
+      var mspHead = '<div class="vm-row" style="border-bottom:1px solid var(--border,#2a3342);padding-bottom:8px;margin-bottom:6px"><span class="vm-dot" style="background:' + cssVar("--good") + '"></span><div><div class="vm-name"><b>MSP Verified (total)</b></div><div class="vm-def">TVL Verified + MSP Verified, every confirmed MSP</div></div><div class="vm-num"><b>' + mspAll.toLocaleString() + '</b><span class="vm-pct">' + mspAllPct + '%</span></div></div>';
+      document.getElementById("vmLegend").innerHTML = mspHead + rows.map(function (r) {
         var n = j.counts[r.k] || 0, pct = total ? Math.round((n / total) * 1000) / 10 : 0;
         return '<div class="vm-row"><span class="vm-dot" style="background:' + r.color + '"></span><div><div class="vm-name">' + esc(r.name) +
           '</div><div class="vm-def">' + esc(r.def) + '</div></div><div class="vm-num">' + n.toLocaleString() + '<span class="vm-pct">' + pct + '%</span></div></div>';

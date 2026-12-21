@@ -47,6 +47,20 @@
   .ghost[disabled] { opacity: .4; cursor: default; }
   .updated { font-size: 12.5px; color: var(--muted); }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+  .tab { border: 1px solid var(--line); background: var(--panel); color: var(--muted); padding: 7px 16px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 14px; }
+  .tab:hover { border-color: var(--accent); }
+  .tab.active { background: var(--ink); border-color: var(--ink); color: var(--paper); font-weight: 600; }
+  .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
+  @media (max-width: 860px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .kpi.alert { border-color: var(--bad); }
+  .kpi .big { font-family: var(--display); font-size: 36px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .kpi .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+  .kpi .d { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+  .st.stale { background: var(--warn-soft); color: var(--warn); }
+  .st.overdue { background: var(--bad-soft); color: var(--bad); }
   .funnel { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin-bottom: 20px; }
   @media (max-width: 860px) { .funnel { grid-template-columns: repeat(2, 1fr); gap: 12px; } .arrow { display: none; } }
   .stage { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; position: relative; margin-right: 30px; }
@@ -120,6 +134,7 @@
     <h1>AE Tracker</h1>
     <p>Disco &rarr; Design/Audit &rarr; Prop Review/Contract &rarr; Close. Fills itself from HubSpot every hour; you only fix what&rsquo;s wrong.</p>
   </header>
+  <nav class="tabs" id="tabs"></nav>
   <div class="bar" id="bar"></div>
   <main id="view"><div class="loading">Loading&hellip;</div></main>
 </div>
@@ -129,11 +144,12 @@
   var API = 'https://ottvswkgqohurzilfafu.supabase.co/functions/v1/ae-v2';
   var TZ = 'America/Toronto', PORTAL = '1905790';
   var RETIRED = ['Armin'];
-  var S = null, rep = null, period = 'month', list = 'audit', proc = 'new';
+  var S = null, rep = null, period = 'month', list = 'audit', proc = 'new', section = 'tracker';
+  var STALE_DAYS = 5, OVERDUE_DAYS = 10;   // no activity after the latest booked call: stale at >5 days, overdue at >10 (edit here)
   var CUT = '2026-10-27';   // official switch to the 3-call close; replaced by lb_auto_config.process_cutover on load
   var MONS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   function cutLabel() { return MONS[+CUT.slice(5, 7) - 1] + ' ' + (+CUT.slice(8, 10)); }
-  try { period = sessionStorage.getItem('aev2-period') || 'month'; list = sessionStorage.getItem('aev2-list') || 'audit'; proc = sessionStorage.getItem('aev2-proc') || 'new'; } catch (e) {}
+  try { period = sessionStorage.getItem('aev2-period') || 'month'; list = sessionStorage.getItem('aev2-list') || 'audit'; proc = sessionStorage.getItem('aev2-proc') || 'new'; section = sessionStorage.getItem('aev2-section') || 'tracker'; } catch (e) {}
 
   var $ = function (id) { return document.getElementById(id); };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -223,10 +239,11 @@
     var reps = S.settings.map(function (s) { return s.rep; }).filter(function (r) { return RETIRED.indexOf(r) < 0; });
     if (!rep || reps.indexOf(rep) < 0) rep = (S.me.rep && reps.indexOf(S.me.rep) >= 0) ? S.me.rep : reps[0];
     var run = S.lastRun ? new Date(S.lastRun.ran_at) : null;
+    var dealsView = section === 'deals';
     $('bar').innerHTML =
       (reps.length > 1 ? '<div class="seg" id="reps">' + reps.map(function (r) { return '<button data-r="' + esc(r) + '"' + (r === rep ? ' class="on"' : '') + '>' + esc(r) + '</button>'; }).join('') + '</div>' : '') +
-      '<div class="seg" id="per">' + [['week', 'This week'], ['month', 'This month'], ['last', 'Last month'], ['quarter', 'This quarter'], ['since', 'Since ' + cutLabel()]].map(function (p) { return '<button data-p="' + p[0] + '"' + (p[0] === period ? ' class="on"' : '') + '>' + p[1] + '</button>'; }).join('') + '</div>' +
-      '<div class="seg" id="proc" title="A deal belongs to the process of its first discovery call. Deals whose first disco was before ' + cutLabel() + ' are the old process.">' + [['new', 'New process'], ['all', 'All deals']].map(function (p) { return '<button data-q="' + p[0] + '"' + (p[0] === proc ? ' class="on"' : '') + '>' + p[1] + '</button>'; }).join('') + '</div>' +
+      (dealsView ? '' : '<div class="seg" id="per">' + [['week', 'This week'], ['month', 'This month'], ['last', 'Last month'], ['quarter', 'This quarter'], ['since', 'Since ' + cutLabel()]].map(function (p) { return '<button data-p="' + p[0] + '"' + (p[0] === period ? ' class="on"' : '') + '>' + p[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="seg" id="proc" title="A deal belongs to the process of its first discovery call. Deals whose first disco was before ' + cutLabel() + ' are the old process.">' + [['new', 'New process'], ['all', 'All deals']].map(function (p) { return '<button data-q="' + p[0] + '"' + (p[0] === proc ? ' class="on"' : '') + '>' + p[1] + '</button>'; }).join('') + '</div>') +
       '<span class="grow"></span><span class="updated">' + (run ? 'HubSpot synced ' + fmtShow.format(run) : 'Not synced yet') + ' &middot; discos sync daily 8am</span>' +
       '<button class="ghost" id="refresh">Refresh now</button>';
     Array.prototype.forEach.call(document.querySelectorAll('#reps button'), function (b) { b.onclick = function () { rep = b.getAttribute('data-r'); render(); }; });
@@ -374,8 +391,69 @@
       '<li>Low-ticket deals can close straight from the audit without a prop review.</li></ul></div>';
   }
 
+  // ---- Deal Overview: stale / overdue ----
+  // A deal is stale when its latest booked call has passed and nothing has happened on it for more than STALE_DAYS
+  // (overdue past OVERDUE_DAYS). "Activity" = any later call or stage move on the deal in this tracker's data, or, once the
+  // backend supplies S.lastActivity = { dealId: ISO time } from HubSpot, the newest of those too. Booked-ahead calls count as activity.
+  function daysBetween(aIso, bIso) { return Math.floor((new Date(bIso) - new Date(aIso)) / 864e5); }
+  function staleDeals() {
+    var now = new Date().toISOString(), ov = {}; (S.overrides || []).forEach(function (o) { ov[o.key] = o; });
+    var by = {};
+    S.items.concat(S.discos).forEach(function (x) {
+      if (x.rep !== rep || !x.deal_id) return;
+      if (ov[x.key] && ov[x.key].exclude) return;
+      (by[x.deal_id] = by[x.deal_id] || []).push(x);
+    });
+    var out = [];
+    Object.keys(by).forEach(function (id) {
+      var xs = by[id];
+      if (xs.some(function (x) { return x.kind === 'won' || x.kind === 'dq'; })) return;           // closed either way
+      var calls = xs.filter(function (x) { return (x.kind === 'disco' || x.kind === 'audit_call' || x.kind === 'prop_call') && x.status !== 'moved'; });
+      if (!calls.length) return;
+      calls.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+      var last = calls[0];
+      if (last.at > now) return;                                                                      // a call is still booked ahead
+      var lastAct = last.at;
+      xs.forEach(function (x) { if (x !== last && x.at > lastAct) lastAct = x.at; });
+      var ext = S.lastActivity && S.lastActivity[id]; if (ext && ext > lastAct) lastAct = ext;
+      var idle = daysBetween(lastAct, now);
+      if (idle <= STALE_DAYS) return;
+      out.push({ deal_id: id, deal_name: last.deal_name || last.title, call: last, lastAct: lastAct, idle: idle, overdue: idle > OVERDUE_DAYS });
+    });
+    return out.sort(function (a, b) { return b.idle - a.idle; });
+  }
+  var CALLNAME = { disco: 'Discovery', audit_call: 'Design/Audit', prop_call: 'Prop Review' };
+  function dealsView() {
+    var ds = staleDeals(), od = ds.filter(function (d) { return d.overdue; }).length;
+    var kpi = function (cls, big, lbl, d) { return '<div class="kpi' + (cls ? ' ' + cls : '') + '"><div class="big">' + big + '</div><div class="lbl">' + lbl + '</div><div class="d">' + d + '</div></div>'; };
+    var body = !ds.length ? '<p class="empty">No stale deals for ' + esc(rep) + '. Every booked deal has had activity in the last ' + STALE_DAYS + ' days.</p>' :
+      '<div class="tablewrap"><table><thead><tr><th>Deal</th><th>Last booked call</th><th>Last activity</th><th class="num">Days idle</th><th>Status</th></tr></thead><tbody>' +
+      ds.map(function (d) {
+        return '<tr><td>' + dealLink(d.call) + '</td><td>' + (CALLNAME[d.call.kind] || '') + '<span class="why">' + fmtShow.format(new Date(d.call.at)) + '</span></td><td>' + fmtShow.format(new Date(d.lastAct)) + '</td><td class="num">' + d.idle + '</td><td><span class="st ' + (d.overdue ? 'overdue' : 'stale') + '">' + (d.overdue ? 'Overdue' : 'Stale') + '</span></td></tr>';
+      }).join('') + '</tbody></table></div>';
+    return '<section class="kpis">' +
+      kpi(ds.length ? 'alert' : '', ds.length, 'Deals stale / overdue', 'booked, then no activity for more than ' + STALE_DAYS + ' days') +
+      kpi('', ds.length - od, 'Stale', STALE_DAYS + '&ndash;' + OVERDUE_DAYS + ' days idle') +
+      kpi(od ? 'alert' : '', od, 'Overdue', 'more than ' + OVERDUE_DAYS + ' days idle') +
+      kpi('', ds.length ? Math.max.apply(null, ds.map(function (d) { return d.idle; })) : 0, 'Longest idle (days)', 'oldest untouched deal') + '</section>' +
+      '<div class="card"><h2>Deal stale / overdue</h2><p class="sub">Deals that had a call booked and then went quiet. Not a stage: it is just booked deals with no activity after the latest call.</p>' + body +
+      '<ul class="defs"><li><strong>Stale</strong> &mdash; more than ' + STALE_DAYS + ' days with no activity after the latest booked call. <strong>Overdue</strong> &mdash; more than ' + OVERDUE_DAYS + ' days.</li>' +
+      '<li>Activity here = a later call or stage move on the deal, or a call booked ahead. Closed won and DQ&rsquo;d deals are left out. Emails, notes and tasks from HubSpot count once the feed sends them (<code>lastActivity</code>).</li></ul></div>';
+  }
+  function renderTabs() {
+    var el = $('tabs'); el.innerHTML = '';
+    [['tracker', 'Tracker'], ['deals', 'Deal Overview']].forEach(function (t) {
+      var b = document.createElement('button');
+      b.className = 'tab' + (section === t[0] ? ' active' : ''); b.textContent = t[1];
+      b.onclick = function () { section = t[0]; try { sessionStorage.setItem('aev2-section', section); } catch (e) {} render(); };
+      el.appendChild(b);
+    });
+  }
+
   function render() {
+    renderTabs();
     renderBar();
+    if (section === 'deals') { $('view').innerHTML = dealsView(); bind(); return; }
     var rs = rows(), rg = range(period), c = count(rs, rg), st = steps(rs, rg);
     $('view').innerHTML = funnel(c, st) + convCard(st, rg) + '<div class="cols"><div>' + needsCard(rows(true)) + listCard(rs, rg) + '</div><div>' + paceCard(rows(true)) + defsCard() + '</div></div>';
     bind();

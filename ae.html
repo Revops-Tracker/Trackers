@@ -52,21 +52,16 @@
   .tab:hover { border-color: var(--accent); }
   .tab.active { background: var(--ink); border-color: var(--ink); color: var(--paper); font-weight: 600; }
   .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; align-items: start; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
   @media (max-width: 860px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
   .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
   .kpi.alert { border-color: var(--bad); }
   .kpi .big { font-family: var(--display); font-size: 36px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
   .kpi .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
   .kpi .d { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
-  .kpi summary { cursor: pointer; list-style: none; }
-  .kpi summary::-webkit-details-marker { display: none; }
-  .kpi .more { font-size: 12.5px; margin-top: 8px; }
-  .kpi .more::after { content: ' \25BE'; }
-  .kpi[open] .more::after { content: ' \25B4'; }
-  .kpi ul { list-style: none; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--line); }
-  .kpi li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; font-size: 13px; border-bottom: 1px solid var(--line); }
-  .kpi li span { color: var(--muted); white-space: nowrap; }
+  button.kpi { font: inherit; color: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; }
+  button.kpi:hover { background: var(--line); }
+  button.kpi.on { outline: 2px solid var(--ink); outline-offset: 1px; }
   .st.stale { background: var(--warn-soft); color: var(--warn); }
   .st.overdue { background: var(--bad-soft); color: var(--bad); }
   .funnel { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin-bottom: 20px; }
@@ -152,7 +147,7 @@
   var API = 'https://ottvswkgqohurzilfafu.supabase.co/functions/v1/ae-v2';
   var TZ = 'America/Toronto', PORTAL = '1905790';
   var RETIRED = ['Armin'];
-  var S = null, rep = null, period = 'month', list = 'audit', proc = 'new', section = 'tracker';
+  var S = null, rep = null, period = 'month', list = 'audit', proc = 'new', section = 'tracker', dealFilter = 'all';
   var STALE_DAYS = 5, OVERDUE_DAYS = 10, WINDOW_DAYS = 30;   // no activity after the latest booked call: stale at >5 days, overdue at >10; only calls from the last 30 days (edit here)
   var CUT = '2026-10-27';   // official switch to the 3-call close; replaced by lb_auto_config.process_cutover on load
   var MONS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -442,23 +437,30 @@
   var CALLNAME = { disco: 'Discovery', audit_call: 'Design/Audit', prop_call: 'Prop Review' };
   function dealsView() {
     var ds = staleDeals(), od = ds.filter(function (d) { return d.overdue; }).length;
-    var kpi = function (cls, big, lbl, d, list) {   // each card drops down to show the deals it counts
-      var items = list.map(function (x) { return '<li>' + dealLink(x.call) + '<span>' + x.idle + 'd</span></li>'; }).join('');
-      return '<details class="kpi' + (cls ? ' ' + cls : '') + '"><summary><div class="big">' + big + '</div><div class="lbl">' + lbl + '</div><div class="d">' + d + '</div>' +
-        (list.length ? '<div class="more">Show deals</div></summary><ul>' + items + '</ul>' : '</summary>') + '</details>';
+    var kpi = function (cls, big, lbl, d, key) {   // each card filters the table below
+      var on = dealFilter === key;
+      return '<button type="button" class="kpi' + (cls ? ' ' + cls : '') + (on ? ' on' : '') + '" data-filter="' + key + '" aria-pressed="' + on + '"><span class="big">' + big + '</span><span class="lbl">' + lbl + '</span><span class="d">' + d + '</span></button>';
     };
     var longest = ds.length ? Math.max.apply(null, ds.map(function (d) { return d.idle; })) : 0;
+    var FILTERS = {
+      all: ['All stale and overdue deals', function () { return true; }],
+      stale: ['Stale deals', function (d) { return !d.overdue; }],
+      overdue: ['Overdue deals', function (d) { return d.overdue; }],
+      longest: ['Longest idle', function (d) { return d.idle === longest; }]
+    };
+    var shown = ds.filter(FILTERS[dealFilter][1]);
     var body = !ds.length ? '<p class="empty">No stale deals for ' + esc(rep) + ' among calls booked in the last ' + WINDOW_DAYS + ' days.</p>' :
+      !shown.length ? '<p class="empty">No deals in this group. Click the first card to see all of them.</p>' :
       '<div class="tablewrap"><table><thead><tr><th>Deal</th><th>Last booked call</th><th>Last activity</th><th class="num">Days idle</th><th>Status</th></tr></thead><tbody>' +
-      ds.map(function (d) {
+      shown.map(function (d) {
         return '<tr><td>' + dealLink(d.call) + '</td><td>' + (CALLNAME[d.call.kind] || '') + '<span class="why">' + fmtShow.format(new Date(d.call.at)) + '</span></td><td>' + fmtShow.format(new Date(d.lastAct)) + '</td><td class="num">' + d.idle + '</td><td><span class="st ' + (d.overdue ? 'overdue' : 'stale') + '">' + (d.overdue ? 'Overdue' : 'Stale') + '</span></td></tr>';
       }).join('') + '</tbody></table></div>';
     return '<section class="kpis">' +
-      kpi(ds.length ? 'alert' : '', ds.length, 'Deals stale / overdue', 'call in the last ' + WINDOW_DAYS + ' days, then no activity for more than ' + STALE_DAYS + ' days', ds) +
-      kpi('', ds.length - od, 'Stale', STALE_DAYS + '&ndash;' + OVERDUE_DAYS + ' days idle', ds.filter(function (d) { return !d.overdue; })) +
-      kpi(od ? 'alert' : '', od, 'Overdue', 'more than ' + OVERDUE_DAYS + ' days idle', ds.filter(function (d) { return d.overdue; })) +
-      kpi('', longest, 'Longest idle (days)', 'oldest untouched deal', ds.filter(function (d) { return d.idle === longest; })) + '</section>' +
-      '<div class="card"><h2>Deal stale / overdue</h2><p class="sub">Deals that had a call booked in the last ' + WINDOW_DAYS + ' days and then went quiet. Not a stage: it is just booked deals with no activity after the latest call.</p>' + body +
+      kpi(ds.length ? 'alert' : '', ds.length, 'Deals stale / overdue', 'call in the last ' + WINDOW_DAYS + ' days, then no activity for more than ' + STALE_DAYS + ' days', 'all') +
+      kpi('', ds.length - od, 'Stale', STALE_DAYS + '&ndash;' + OVERDUE_DAYS + ' days idle', 'stale') +
+      kpi(od ? 'alert' : '', od, 'Overdue', 'more than ' + OVERDUE_DAYS + ' days idle', 'overdue') +
+      kpi('', longest, 'Longest idle (days)', 'oldest untouched deal', 'longest') + '</section>' +
+      '<div class="card"><h2>Deal stale / overdue</h2><p class="sub"><strong>Showing:</strong> ' + FILTERS[dealFilter][0] + ' (' + shown.length + ')</p><p class="sub">Deals that had a call booked in the last ' + WINDOW_DAYS + ' days and then went quiet. Not a stage: it is just booked deals with no activity after the latest call.</p>' + body +
       '<ul class="defs"><li><strong>Stale</strong> &mdash; more than ' + STALE_DAYS + ' days with no activity after the latest booked call. <strong>Overdue</strong> &mdash; more than ' + OVERDUE_DAYS + ' days.</li>' +
       '<li>Activity here = a later call or stage move on the deal, or a call booked ahead. HubSpot&rsquo;s last contacted date (calls, sales emails, meetings) counts too. Only Jumpfactor Retainer deals ' + esc(rep) + ' currently owns are listed, so deals back with a BDR are not. Reschedule Needed, Closed won, Closed lost and DQ&rsquo;d deals are left out, as are deals with a close date in the future (next call scheduled), and so are deals whose last booked call was more than ' + WINDOW_DAYS + ' days ago.</li></ul></div>';
   }
@@ -475,7 +477,13 @@
   function render() {
     renderTabs();
     renderBar();
-    if (section === 'deals') { $('view').innerHTML = dealsView(); bind(); return; }
+    if (section === 'deals') {
+      $('view').innerHTML = dealsView(); bind();
+      [].forEach.call($('view').querySelectorAll('button[data-filter]'), function (b) {
+        b.onclick = function () { dealFilter = b.getAttribute('data-filter'); render(); };
+      });
+      return;
+    }
     var rs = rows(), rg = range(period), c = count(rs, rg), st = steps(rs, rg);
     $('view').innerHTML = funnel(c, st) + convCard(st, rg) + '<div class="cols"><div>' + needsCard(rows(true)) + listCard(rs, rg) + '</div><div>' + paceCard(rows(true)) + defsCard() + '</div></div>';
     bind();

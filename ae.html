@@ -403,6 +403,7 @@
   // A deal is stale when its latest booked call has passed and nothing has happened on it for more than STALE_DAYS
   // (overdue past OVERDUE_DAYS). "Activity" = any later call or stage move on the deal in this tracker's data, or, once the
   // backend supplies S.lastActivity = { dealId: ISO time } from HubSpot, the newest of those too. Booked-ahead calls count as activity.
+  var OWNER_ID = { Dipen: '42864102', Armin: '81287879' };              // HubSpot owner id per tracker rep
   // Open stages of the Jumpfactor Retainer pipeline (stage ids are unique per pipeline). Left out on purpose:
   // Reschedule Needed (1244461173), Closed lost, Closed won, DQ, and every stage of the other pipelines.
   var LISTED = ['1300928', 'qualifiedtobuy', '1256074312', 'presentationscheduled', '1252204292', '1482939177',
@@ -420,7 +421,8 @@
     Object.keys(by).forEach(function (id) {
       var xs = by[id];
       var info = S.dealInfo && S.dealInfo[id];
-      if (info && info.stage && LISTED.indexOf(info.stage) < 0) return;    // by the deal's HubSpot stage today
+      if (info && info.close && new Date(info.close) > new Date(now)) return;                      // close date ahead = next call already scheduled
+      if (S.dealInfo && (!info || info.owner !== OWNER_ID[rep] || LISTED.indexOf(info.stage) < 0)) return;   // the rep's move: owned by them today, in a listed stage
       if (xs.some(function (x) { return x.kind === 'won' || x.kind === 'dq'; })) return;           // closed either way
       var calls = xs.filter(function (x) { return (x.kind === 'disco' || x.kind === 'audit_call' || x.kind === 'prop_call') && x.status !== 'moved'; });
       if (!calls.length) return;
@@ -458,7 +460,7 @@
       kpi('', longest, 'Longest idle (days)', 'oldest untouched deal', ds.filter(function (d) { return d.idle === longest; })) + '</section>' +
       '<div class="card"><h2>Deal stale / overdue</h2><p class="sub">Deals that had a call booked in the last ' + WINDOW_DAYS + ' days and then went quiet. Not a stage: it is just booked deals with no activity after the latest call.</p>' + body +
       '<ul class="defs"><li><strong>Stale</strong> &mdash; more than ' + STALE_DAYS + ' days with no activity after the latest booked call. <strong>Overdue</strong> &mdash; more than ' + OVERDUE_DAYS + ' days.</li>' +
-      '<li>Activity here = a later call or stage move on the deal, or a call booked ahead. HubSpot&rsquo;s last contacted date (calls, sales emails, meetings) counts too. Only Jumpfactor Retainer pipeline deals are listed. Reschedule Needed, Closed won, Closed lost and DQ&rsquo;d deals are left out, and so are deals whose last booked call was more than ' + WINDOW_DAYS + ' days ago.</li></ul></div>';
+      '<li>Activity here = a later call or stage move on the deal, or a call booked ahead. HubSpot&rsquo;s last contacted date (calls, sales emails, meetings) counts too. Only Jumpfactor Retainer deals ' + esc(rep) + ' currently owns are listed, so deals back with a BDR are not. Reschedule Needed, Closed won, Closed lost and DQ&rsquo;d deals are left out, as are deals with a close date in the future (next call scheduled), and so are deals whose last booked call was more than ' + WINDOW_DAYS + ' days ago.</li></ul></div>';
   }
   function renderTabs() {
     var el = $('tabs'); el.innerHTML = '';

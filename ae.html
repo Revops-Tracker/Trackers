@@ -403,7 +403,6 @@
   // A deal is stale when its latest booked call has passed and nothing has happened on it for more than STALE_DAYS
   // (overdue past OVERDUE_DAYS). "Activity" = any later call or stage move on the deal in this tracker's data, or, once the
   // backend supplies S.lastActivity = { dealId: ISO time } from HubSpot, the newest of those too. Booked-ahead calls count as activity.
-  var OWNER_ID = { Dipen: '42864102', Armin: '81287879' };              // HubSpot owner id per tracker rep
   var CLOSED = ['closedlost', 'closedwon', '1244474161'];             // Closed lost, Closed won, DQ
   function daysBetween(aIso, bIso) { return Math.floor((new Date(bIso) - new Date(aIso)) / 864e5); }
   function staleDeals() {
@@ -417,10 +416,8 @@
     var out = [];
     Object.keys(by).forEach(function (id) {
       var xs = by[id];
-      if (S.dealInfo) {                                                   // only deals the rep owns today, and still open
-        var info = S.dealInfo[id];
-        if (!info || info.owner !== OWNER_ID[rep] || CLOSED.indexOf(info.stage) >= 0) return;
-      }
+      var info = S.dealInfo && S.dealInfo[id];
+      if (info && CLOSED.indexOf(info.stage) >= 0) return;               // closed in HubSpot today
       if (xs.some(function (x) { return x.kind === 'won' || x.kind === 'dq'; })) return;           // closed either way
       var calls = xs.filter(function (x) { return (x.kind === 'disco' || x.kind === 'audit_call' || x.kind === 'prop_call') && x.status !== 'moved'; });
       if (!calls.length) return;
@@ -456,9 +453,9 @@
       kpi('', ds.length - od, 'Stale', STALE_DAYS + '&ndash;' + OVERDUE_DAYS + ' days idle', ds.filter(function (d) { return !d.overdue; })) +
       kpi(od ? 'alert' : '', od, 'Overdue', 'more than ' + OVERDUE_DAYS + ' days idle', ds.filter(function (d) { return d.overdue; })) +
       kpi('', longest, 'Longest idle (days)', 'oldest untouched deal', ds.filter(function (d) { return d.idle === longest; })) + '</section>' +
-      '<div class="card"><h2>Deal stale / overdue</h2><p class="sub">Deals ' + esc(rep) + ' owns that had a call booked in the last ' + WINDOW_DAYS + ' days and then went quiet. Not a stage: it is just booked deals with no activity after the latest call.</p>' + body +
+      '<div class="card"><h2>Deal stale / overdue</h2><p class="sub">Deals that had a call booked in the last ' + WINDOW_DAYS + ' days and then went quiet. Not a stage: it is just booked deals with no activity after the latest call.</p>' + body +
       '<ul class="defs"><li><strong>Stale</strong> &mdash; more than ' + STALE_DAYS + ' days with no activity after the latest booked call. <strong>Overdue</strong> &mdash; more than ' + OVERDUE_DAYS + ' days.</li>' +
-      '<li>Activity here = a later call or stage move on the deal, or a call booked ahead. HubSpot&rsquo;s last contacted date (calls, sales emails, meetings) counts too. Only deals ' + esc(rep) + ' currently owns in HubSpot are listed. Closed won, Closed lost and DQ&rsquo;d deals are left out, and so are deals whose last booked call was more than ' + WINDOW_DAYS + ' days ago.</li></ul></div>';
+      '<li>Activity here = a later call or stage move on the deal, or a call booked ahead. HubSpot&rsquo;s last contacted date (calls, sales emails, meetings) counts too. Closed won, Closed lost and DQ&rsquo;d deals are left out, and so are deals whose last booked call was more than ' + WINDOW_DAYS + ' days ago.</li></ul></div>';
   }
   function renderTabs() {
     var el = $('tabs'); el.innerHTML = '';

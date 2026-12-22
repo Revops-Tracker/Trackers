@@ -62,6 +62,35 @@
   button.kpi { font: inherit; color: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; }
   button.kpi:hover { background: var(--line); }
   button.kpi.on { outline: 2px solid var(--ink); outline-offset: 1px; }
+  .tab .badge { display: inline-block; min-width: 20px; margin-left: 7px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
+  .inbox { display: grid; grid-template-columns: 340px 1fr; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; min-height: 460px; }
+  @media (max-width: 860px) { .inbox { grid-template-columns: 1fr; } }
+  .mlist { border-right: 1px solid var(--line); }
+  @media (max-width: 860px) { .mlist { border-right: none; border-bottom: 1px solid var(--line); } }
+  .mlist h2 { margin: 0; padding: 16px 18px 12px; font-family: var(--display); font-size: 22px; border-bottom: 1px solid var(--line); }
+  button.mitem { display: flex; gap: 12px; width: 100%; font: inherit; color: inherit; text-align: left; background: none; border: none; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; padding: 13px 16px 13px 13px; cursor: pointer; }
+  button.mitem:hover { background: var(--chip); }
+  button.mitem.on { background: var(--accent-soft); border-left-color: var(--accent); }
+  .av { flex: none; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(135deg, var(--accent), #8B5CF6); color: #fff; font-weight: 700; font-size: 14px; }
+  .mtext { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+  .mtext span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .mtext .who { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; font-weight: 700; }
+  .mtext .who em { font-style: normal; font-weight: 400; font-size: 12px; color: var(--muted); flex: none; }
+  .mtext .snip { color: var(--muted); }
+  .mread { padding: 22px 26px; min-width: 0; display: flex; flex-direction: column; }
+  .mread h3 { margin: 0 0 14px; font-family: var(--display); font-size: 27px; line-height: 1.15; }
+  .mfrom { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; font-size: 14px; }
+  .mfrom small { display: block; color: var(--muted); font-size: 12.5px; }
+  .mchips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .mbody { white-space: pre-wrap; word-break: break-word; font-size: 15px; line-height: 1.6; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; flex: 1; }
+  .dacts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; align-items: center; }
+  .dacts a, .dacts button { text-decoration: none; display: inline-block; }
+  .dacts .btn { margin-top: 0; }
+  .dacts .ghost { font-size: 14px; padding: 7px 14px; }
+  .dacts .push { margin-left: auto; }
+  .mread .err { color: var(--bad); font-size: 13px; margin-top: 10px; }
+  .mzero { background: var(--panel); border: 1px dashed var(--line); border-radius: 16px; padding: 60px 20px; text-align: center; color: var(--muted); }
+  .mzero strong { display: block; font-family: var(--display); font-size: 28px; color: var(--ink); margin-bottom: 4px; }
   .st.stale { background: var(--warn-soft); color: var(--warn); }
   .st.overdue { background: var(--bad-soft); color: var(--bad); }
   .funnel { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin-bottom: 20px; }
@@ -242,7 +271,7 @@
     var reps = S.settings.map(function (s) { return s.rep; }).filter(function (r) { return RETIRED.indexOf(r) < 0; });
     if (!rep || reps.indexOf(rep) < 0) rep = (S.me.rep && reps.indexOf(S.me.rep) >= 0) ? S.me.rep : reps[0];
     var run = S.lastRun ? new Date(S.lastRun.ran_at) : null;
-    var dealsView = section === 'deals';
+    var dealsView = section !== 'tracker';   // period and process toggles only apply to the Tracker tab
     $('bar').innerHTML =
       (reps.length > 1 ? '<div class="seg" id="reps">' + reps.map(function (r) { return '<button data-r="' + esc(r) + '"' + (r === rep ? ' class="on"' : '') + '>' + esc(r) + '</button>'; }).join('') + '</div>' : '') +
       (dealsView ? '' : '<div class="seg" id="per">' + [['week', 'This week'], ['month', 'This month'], ['last', 'Last month'], ['quarter', 'This quarter'], ['since', 'Since ' + cutLabel()]].map(function (p) { return '<button data-p="' + p[0] + '"' + (p[0] === period ? ' class="on"' : '') + '>' + p[1] + '</button>'; }).join('') + '</div>' +
@@ -464,11 +493,80 @@
       '<ul class="defs"><li><strong>Stale</strong> &mdash; more than ' + STALE_DAYS + ' days with no activity after the latest booked call. <strong>Overdue</strong> &mdash; more than ' + OVERDUE_DAYS + ' days.</li>' +
       '<li>Activity here = a later call or stage move on the deal, or a call booked ahead. HubSpot&rsquo;s last contacted date (calls, sales emails, meetings) counts too. Only Jumpfactor Retainer deals ' + esc(rep) + ' currently owns are listed, so deals back with a BDR are not. Reschedule Needed, Closed won, Closed lost and DQ&rsquo;d deals are left out, as are deals with a close date in the future (next call scheduled), and so are deals whose last booked call was more than ' + WINDOW_DAYS + ' days ago.</li></ul></div>';
   }
+  // ---- follow-up email drafts (written by the post-call bot, served by ae-v2 /state) ----
+  var draftErr = {};
+  function myDrafts() { return (S.drafts || []).filter(function (d) { return d.status === 'draft' && d.rep === rep; }); }
+  function draftText(d) { return 'Subject: ' + d.subject + '\n\n' + d.body; }
+  function gmailLink(d, withBody) {
+    var q = 'view=cm&fs=1&authuser=' + encodeURIComponent((S.me && S.me.email) || '') + '&to=' + encodeURIComponent(d.to_email || '') + '&su=' + encodeURIComponent(d.subject || '');
+    return 'https://mail.google.com/mail/?' + q + (withBody ? '&body=' + encodeURIComponent(d.body || '') : '');
+  }
+  var draftSel = null;
+  function initials(d) { return String(d.to_name || d.deal_name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join(''); }
+  function ago(iso) {
+    var m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 6e4));
+    return m < 60 ? m + 'm ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago';
+  }
+  function draftsView() {
+    var list = myDrafts(), me = S.me || {};
+    if (!list.length) return '<div class="mzero"><strong>All caught up</strong>No follow-up email drafts waiting for ' + esc(rep) + '. New ones appear here after a recorded call.</div>';
+    var d = list.filter(function (x) { return String(x.id) === draftSel; })[0] || list[0];
+    draftSel = String(d.id);
+    var items = list.map(function (x) {
+      return '<button type="button" class="mitem' + (x === d ? ' on' : '') + '" data-dsel="' + esc(x.id) + '"><span class="av">' + esc(initials(x)) + '</span><span class="mtext">' +
+        '<span class="who">' + esc(x.to_name || x.deal_name || 'No recipient') + '<em>' + ago(x.created_at) + '</em></span>' +
+        '<span>' + esc(x.subject) + '</span><span class="snip">' + esc(String(x.body || '').replace(/\s+/g, ' ').slice(0, 90)) + '</span></span></button>';
+    }).join('');
+    var id = esc(d.id), can = me.role !== 'view' && (me.admin || d.rep === me.rep);
+    var deal = esc(d.deal_name || 'Unnamed deal');
+    if (/^\d+$/.test(String(d.deal_id || ''))) deal = '<a href="https://app.hubspot.com/contacts/' + PORTAL + '/record/0-3/' + d.deal_id + '" target="_blank" rel="noopener">' + deal + '</a>';
+    var long = gmailLink(d, true).length > 1800;
+    var read = '<h3>' + esc(d.subject) + '</h3>' +
+      '<div class="mfrom"><span class="av">' + esc(initials(d)) + '</span><div>To <strong>' + esc(d.to_name || d.to_email || 'no recipient') + '</strong><small>' + esc(d.to_email || '') + ' &middot; ' + fmtShow.format(new Date(d.created_at)) + '</small></div></div>' +
+      '<div class="mchips"><span class="st">' + deal + '</span>' + (d.call_milestone ? '<span class="st pending">' + esc(d.call_milestone) + '</span>' : '') + (me.admin ? '<span class="st">' + esc(d.rep) + '</span>' : '') + '</div>' +
+      '<div class="mbody">' + esc(d.body) + '</div>' +
+      '<div class="dacts"><a class="btn" target="_blank" rel="noopener" data-dmail="' + id + '" href="' + esc(gmailLink(d, !long)) + '">Open in Gmail</a>' +
+      '<button type="button" class="ghost" data-dcopy="' + id + '">Copy</button>' +
+      (/^https:\/\//.test(d.fathom_url || '') ? '<a class="ghost" target="_blank" rel="noopener" href="' + esc(d.fathom_url) + '">Watch call</a>' : '') +
+      (can ? '<button type="button" class="ghost push" data-dstatus="sent" data-did="' + id + '">&#10003; Mark sent</button><button type="button" class="ghost" data-dstatus="dismissed" data-did="' + id + '">Dismiss</button>' : '') +
+      '</div>' + (draftErr[d.id] ? '<div class="err">' + esc(draftErr[d.id]) + '</div>' : '');
+    return '<div class="inbox"><div class="mlist"><h2>Ready to send (' + list.length + ')</h2>' + items + '</div><div class="mread">' + read + '</div></div>';
+  }
+  function bindDrafts() {
+    var root = $('view');
+    var find = function (id) { return (S.drafts || []).filter(function (d) { return String(d.id) === id; })[0]; };
+    var copy = function (text) { return navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error('no clipboard')); };
+    [].forEach.call(root.querySelectorAll('[data-dsel]'), function (b) { b.onclick = function () { draftSel = b.getAttribute('data-dsel'); render(); }; });
+    [].forEach.call(root.querySelectorAll('[data-dcopy]'), function (b) {
+      b.onclick = function () {
+        copy(draftText(find(b.getAttribute('data-dcopy')))).then(function () { b.textContent = 'Copied'; }, function () { toast('Could not copy'); });
+      };
+    });
+    [].forEach.call(root.querySelectorAll('[data-dmail]'), function (a) {
+      a.onclick = function () {
+        var d = find(a.getAttribute('data-dmail'));
+        if (gmailLink(d, true).length > 1800) copy(d.body).then(function () { toast('Email body copied: paste it into Gmail'); }, function () { toast('Use Copy to get the email body'); });
+      };
+    });
+    [].forEach.call(root.querySelectorAll('[data-dstatus]'), function (b) {
+      b.onclick = function () {
+        var d = find(b.getAttribute('data-did')), status = b.getAttribute('data-dstatus');
+        delete draftErr[d.id]; d.status = status; render();            // leaves the list right away
+        post('/drafts/status', { id: d.id, status: status }).then(function () {
+          toast(status === 'sent' ? 'Marked sent' : 'Dismissed');
+        }, function (e) {
+          d.status = 'draft'; draftSel = String(d.id); draftErr[d.id] = 'Not saved: ' + e.message; render(); toast(e.message);
+        });
+      };
+    });
+  }
   function renderTabs() {
     var el = $('tabs'); el.innerHTML = '';
-    [['tracker', 'Tracker'], ['deals', 'Deal Overview']].forEach(function (t) {
+    [['tracker', 'Tracker'], ['deals', 'Deal Overview'], ['drafts', 'Drafts']].forEach(function (t) {
       var b = document.createElement('button');
       b.className = 'tab' + (section === t[0] ? ' active' : ''); b.textContent = t[1];
+      var waiting = t[0] === 'drafts' ? myDrafts().length : 0;
+      if (waiting) { var n = document.createElement('span'); n.className = 'badge'; n.textContent = waiting; b.appendChild(n); }
       b.onclick = function () { section = t[0]; try { sessionStorage.setItem('aev2-section', section); } catch (e) {} render(); };
       el.appendChild(b);
     });
@@ -477,6 +575,7 @@
   function render() {
     renderTabs();
     renderBar();
+    if (section === 'drafts') { $('view').innerHTML = draftsView(); bindDrafts(); return; }
     if (section === 'deals') {
       $('view').innerHTML = dealsView(); bind();
       [].forEach.call($('view').querySelectorAll('button[data-filter]'), function (b) {

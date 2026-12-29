@@ -192,6 +192,13 @@
   .rtbp-tag.late { background: #FBE3E0; color: #8B1F14; }
   .rtbp-tag.hi { background: var(--accent); color: #fff; }
   .trg-why { display: block; margin-top: 4px; font-size: 13px; }
+  .trg-deal { display: block; margin-top: 6px; font-size: 13px; font-weight: 600; }
+  .trg-deal em { font-style: normal; font-weight: 400; color: var(--muted, #6b6b6b); }
+  .trg-post { display: block; margin-top: 4px; font-size: 13px; font-style: italic; line-height: 1.4; }
+  .trg-det { margin-top: 6px; font-size: 12.5px; }
+  .trg-det > summary { cursor: pointer; color: var(--accent); font-weight: 600; list-style: none; }
+  .trg-det > summary::-webkit-details-marker { display: none; }
+  .trg-det > div { margin-top: 4px; padding: 2px 0 2px 8px; border-left: 3px solid #C9C3B4; line-height: 1.45; }
   .trg-opener { display: block; margin-top: 6px; font-size: 13px; font-style: italic; color: var(--ink); }
   .trg-tel { white-space: nowrap; }
   .rtbp-tag.ok { background: #DDF3E4; color: #17602F; }
@@ -1601,7 +1608,9 @@
   }
   // a trigger lead with no phone (the enrichment found none) is not callable, so it is not shown at all
   function trigCallable(l) { return !!(l.phone && String(l.phone).replace(/\D/g, '').length >= 7); }
-  function trigMine(who) { var f = function (n) { return String(n || '').split(' ')[0].toLowerCase(); }; return ((trig && trig.leads) || []).filter(function (l) { return trigCallable(l) && f(l.owner_name) === f(who); }); }
+  // excluded-from-cold-calling contacts with a live deal come back as `held`; they are shown, flagged Open deal, so the BDR sees the deal note
+  function trigAll() { return ((trig && trig.leads) || []).concat(((trig && trig.held) || []).map(function (l) { l.held = true; return l; })); }
+  function trigMine(who) { var f = function (n) { return String(n || '').split(' ')[0].toLowerCase(); }; return trigAll().filter(function (l) { return trigCallable(l) && f(l.owner_name) === f(who); }); }
   function trigHigh(l) { return /high/i.test(l.tier || ''); }
   // what the person did, so the BDR knows why this contact is here
   function trigWhy(l) {
@@ -1641,7 +1650,7 @@
     host.appendChild(v);
     if (!trig) { v.innerHTML = '<div class="card"><h2 style="margin:0 0 6px">Trigger leads</h2><p class="hint">Loading&hellip;</p></div>'; trigLoad(); return; }
     var today = iso(new Date());
-    var all = mode === 'rep' ? trigMine(who) : trig.leads.filter(trigCallable);
+    var all = mode === 'rep' ? trigMine(who) : trigAll().filter(trigCallable);
     var inSrc = all;
     var hiAll = inSrc.filter(trigHigh), loAll = inSrc.filter(function (l) { return !trigHigh(l); });
     var list = (trigT === 'high' ? hiAll : trigT === 'low' ? loAll : inSrc).slice().sort(trigSort);
@@ -1654,7 +1663,11 @@
         + (l.title ? '<small>' + esc(l.title) + '</small>' : '') + '<small>' + tel + '</small></div>'
         + '<div>' + (l.company_id ? '<a href="' + RTB_HS + '0-2/' + esc(l.company_id) + '" target="_blank" rel="noopener">' + esc(l.company_name || l.domain || 'Company') + '</a>' : esc(l.company_name || '')) + (l.domain ? '<small>' + esc(l.domain) + '</small>' : '') + '</div>'
         + '<div><span class="rtbp-tag' + (trigHigh(l) ? ' hi' : '') + '">' + (trigHigh(l) ? 'High intent' : 'Low intent') + '</span>'
+        + (l.held || l.open_deal ? ' <span class="rtbp-tag late">Open deal</span>' : '')
         + (trigWhy(l) ? '<span class="trg-why">' + esc(trigWhy(l)) + '</span>' : '') + '<small>' + esc(TRIG_SRC[l.source] || l.source || '') + '</small>'
+        + (l.deal ? '<span class="trg-deal">Deal: ' + esc([l.deal.stage, l.deal.amount].filter(Boolean).join(' \u00b7 ') || l.deal.name) + (l.deal.updated ? ' <em>updated ' + esc(shortDate(parse(l.deal.updated))) + '</em>' : '') + '</span>' : '')
+        + (l.post ? '<span class="trg-post">\u201c' + esc(l.post) + '\u201d</span>' : '')
+        + (l.note ? '<details class="trg-det"><summary>Full note</summary><div>' + esc(l.note).replace(/\n/g, '<br>') + '</div></details>' : '')
         + (l.opener ? '<span class="trg-opener">\u201c' + esc(l.opener) + '\u201d</span>' : '') + '</div>'
         + '<div>' + trigTouch(l, today) + (mode === 'team' && l.owner_name ? '<small>' + esc(l.owner_name.split(' ')[0]) + '</small>' : '') + '</div></div>';
     }
@@ -1666,8 +1679,9 @@
         + '<div class="subhead" style="margin-top:16px">Low intent (' + loAll.length + ')</div>' + head + loAll.slice().sort(trigSort).map(row).join('');
     } else body = head + list.map(row).join('');
     v.innerHTML = '<div class="card"><h2 style="margin:0 0 4px">Trigger leads</h2>'
-      + '<p class="hint" style="margin:0 0 10px">Owners we found because of something they did: a post or comment in a Facebook group, or engaging with a competitor on LinkedIn. They are on your HubSpot \u201cTrigger Leads\u201d list. High intent means they asked for help; call those first. Never contacted shows first inside each block, then whoever has gone longest without a touch.</p>'
+      + '<p class="hint" style="margin:0 0 10px">Owners we found because of something they did: a post or comment in a Facebook group, or engaging with a competitor on LinkedIn. They are on your HubSpot \u201cTrigger Leads\u201d list. High intent means they asked for help; call those first. A contact tagged Open deal is in a live deal: read the note and check the deal before you call. Never contacted shows first inside each block, then whoever has gone longest without a touch.</p>'
       + (trigErr ? '<p class="hint" style="color:#B3261E">Could not refresh: ' + esc(trigErr) + '</p>' : '')
+      + (trig.notes_ok === false ? '<p class="hint" style="color:#B3261E">Deal notes could not be loaded just now; open the contact in HubSpot to read them.</p>' : '')
       + '<p class="hint" style="margin:0 0 8px"><b>' + all.length + '</b> trigger lead' + (all.length === 1 ? '' : 's') + ' &middot; <b>' + never + '</b> never contacted</p>'
       + tierBar + body + '</div>';
     v.querySelectorAll('[data-trgt]').forEach(function (b) { b.onclick = function () { trigT = b.getAttribute('data-trgt'); render(); }; });

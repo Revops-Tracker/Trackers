@@ -5,7 +5,9 @@
 // Read-only against HubSpot. Writes nothing anywhere.
 //   GET /leads   {ok, leads:[...], counts, refreshedAt}   any signed-in roster member (same as rtb-deal-leads)
 // Per lead: person (name, title, best phone), company (name, domain, HubSpot ids), source + tier, owner (Brandon / Issa),
-// last contacted, and the company's trigger opener when one is set. Contacts with exclude1 = True are left out, like the lists.
+// last contacted, and the company's trigger opener when one is set. Contacts with exclude1 = True are left out of `leads`, like the lists,
+// EXCEPT when their trigger note says OPEN DEAL: those come back in `held` so the BDR still sees the live deal on the tab. Each lead also
+// carries `note`, the latest HubSpot note we wrote on the contact (deal stage, what they posted), cleaned for display.
 // No email is returned: BDRs call from HubSpot / Nooks. verify_jwt=false: own auth, same as rtb-deal-leads
 // (jf-sso session token, sso_roster re-read on every call). Result cached for 2 minutes per function instance.
 
@@ -65,8 +67,64 @@ const clean = (v: unknown) => { const s = String(v ?? "").trim(); return s === "
 const isoOrNull = (v: unknown) => { const s = clean(v); if (!s) return null; const t = /^\d{12,}$/.test(s) ? +s : Date.parse(s); return isNaN(t) ? null : new Date(t).toISOString(); };
 
 const CONTACT_PROPS = ["firstname", "lastname", "jobtitle", "company", "hubspot_owner_id", "contact_trigger_lead_source", "contact_trigger_lead_tier",
-  "notes_last_contacted", "phone", "mobilephone", "exclude1", "createdate"];
+  "notes_last_contacted", "phone", "mobilephone", "best_phone__", "exclude1", "createdate"];
 const COMPANY_PROPS = ["name", "domain", "trigger_source", "trigger_opener", "trigger_priority"];
+
+// The note we write on every pushed trigger contact starts "TRIGGER LEAD (...)". Newest one per contact wins.
+async function triggerNotes(ids: Set<string>): Promise<{ map: Map<string, string>; ok: boolean }> {
+  const best = new Map<string, { at: number; body: string }>();
+  try {
+    const found: any[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < 8; page++) {
+      const r = await hs("/crm/v3/objects/notes/search", {
+        filterGroups: [{ filters: [{ propertyName: "hs_note_body", operator: "CONTAINS_TOKEN", value: "TRIGGER" }] }],
+        sorts: [{ propertyName: "hs_createdate", direction: "DESCENDING" }],
+        properties: ["hs_note_body", "hs_createdate"], limit: 100, ...(after ? { after } : {}),
+      });
+      found.push(...(r.results ?? []));
+      after = r.paging?.next?.after;
+      if (!after) break;
+    }
+    const trig = found.filter((n) => /^TRIGGER LEAD \(/i.test(String(n.properties?.hs_note_body ?? "").trim()));
+    const byId = new Map(trig.map((n) => [String(n.id), n] as [string, any]));
+    for (const part of chunks(trig.map((n) => ({ id: String(n.id) })), 100)) {
+      const r = await hs("/crm/v4/associations/notes/contacts/batch/read", { inputs: part });
+      for (const x of r.results ?? []) {
+        const n = byId.get(String(x.from?.id));
+        if (!n) continue;
+        const at = Date.parse(String(n.properties?.hs_createdate ?? "")) || 0;
+        const body = String(n.properties?.hs_note_body ?? "");
+        for (const t of x.to ?? []) {
+          const cid = String(t.toObjectId);
+          if (!ids.has(cid)) continue;
+          const cur = best.get(cid);
+          if (!cur || at > cur.at) best.set(cid, { at, body });
+        }
+      }
+    }
+    return { map: new Map([...best].map(([k, v]) => [k, v.body] as [string, string])), ok: true };
+  } catch (e) {
+    console.error("bdr-trigger-leads notes", e);
+    return { map: new Map(), ok: false };       // the tab still works without the notes
+  }
+}
+// Drop the standard header and the "do not mention the group" reminder; what is left is the deal / post detail the BDR needs.
+// Also pulls the few facts a BDR scans for out of the note: the open deal (name, amount, stage, last update) and, for a help-ask,
+// a short quote of the post. The full cleaned text stays in `note` for a "Details" toggle on the tab.
+function cleanNote(body: string | undefined): { note: string | null; open_deal: boolean; deal: { name: string; amount: string | null; stage: string | null; updated: string | null } | null; post: string | null } {
+  if (!body) return { note: null, open_deal: false, deal: null, post: null };
+  const paras = body.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean)
+    .filter((x, i) => !(i === 0 && /^TRIGGER LEAD \(/i.test(x)))
+    .map((x) => x.replace(/\s*Do not mention the Facebook group\.?/gi, "").trim())
+    .filter((x) => x && !/^Check the deal before reaching out\.?$/i.test(x));
+  const dm = body.match(/OPEN DEAL at [^:]+:\s*"([^"]+)"(?:,\s*(\$[\d,]*\d))?(?:,\s*stage ([^,.]+))?/i);
+  const up = body.match(/last updated (\d{4}-\d{2}-\d{2})/i);
+  const pm = body.match(/What [^"\n]{1,40}? posted:\s*"([^"]+)"/i);
+  const post = pm ? (pm[1].length > 170 ? pm[1].slice(0, 170).replace(/\s+\S*$/, "") + "\u2026" : pm[1]) : null;
+  const deal = dm ? { name: dm[1], amount: dm[2] ?? null, stage: dm[3]?.trim() ?? null, updated: up?.[1] ?? null } : null;
+  return { note: paras.join("\n").slice(0, 1500) || null, open_deal: /OPEN DEAL/i.test(body), deal, post };
+}
 
 async function build() {
   if (!HS_TOKEN) throw new Error("HubSpot token is not configured");
@@ -81,7 +139,8 @@ async function build() {
     after = r.paging?.next?.after;
     if (!after) break;
   }
-  const mine = contacts.filter((c) => BDR_OWNERS[String(c.properties?.hubspot_owner_id ?? "")] && String(c.properties?.exclude1 ?? "").toLowerCase() !== "true");
+  const isExcl = (c: any) => String(c.properties?.exclude1 ?? "").toLowerCase() === "true";
+  const mine = contacts.filter((c) => BDR_OWNERS[String(c.properties?.hubspot_owner_id ?? "")]);   // excluded ones are sorted out below, once their notes are known
 
   // contact -> company (first associated company)
   const coOf = new Map<string, string>();
@@ -95,7 +154,9 @@ async function build() {
     for (const x of r.results ?? []) companies.set(String(x.id), x.properties ?? {});
   }
 
-  const leads = mine.map((c) => {
+  const notes = await triggerNotes(new Set(mine.map((c) => String(c.id))));
+
+  const all = mine.map((c) => {
     const p = c.properties ?? {};
     const coId = coOf.get(String(c.id)) ?? null;
     const co = coId ? companies.get(coId) ?? {} : {};
@@ -105,12 +166,15 @@ async function build() {
       company_id: coId, company_name: clean(co.name) ?? clean(p.company), domain: clean(co.domain),
       owner_id: String(p.hubspot_owner_id), owner_name: BDR_OWNERS[String(p.hubspot_owner_id)],
       source: clean(p.contact_trigger_lead_source), tier: clean(p.contact_trigger_lead_tier),
-      phone: clean(p.mobilephone) ?? clean(p.phone),
+      phone: clean(p.mobilephone) ?? clean(p.phone) ?? clean(p.best_phone__),
       last_contacted: isoOrNull(p.notes_last_contacted), added: isoOrNull(p.createdate),
       opener: clean(co.trigger_opener), company_trigger_source: clean(co.trigger_source),
+      ...cleanNote(notes.map.get(String(c.id))), excluded: isExcl(c),
     };
   });
-  return { leads, refreshedAt: new Date().toISOString() };
+  const leads = all.filter((l) => !l.excluded);
+  const held = all.filter((l) => l.excluded && l.open_deal);     // excluded from cold calling, but a live deal the BDR should see
+  return { leads, held, notesOk: notes.ok, refreshedAt: new Date().toISOString() };
 }
 
 let cache: { at: number; data: Awaited<ReturnType<typeof build>> } | null = null;
@@ -129,7 +193,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (sub === "/leads" && req.method === "GET") {
       const d = await leads();
       const high = d.leads.filter((l) => /high/i.test(l.tier ?? "")).length;
-      return json(req, { ok: true, leads: d.leads, counts: { total: d.leads.length, high, low: d.leads.length - high }, refreshedAt: d.refreshedAt });
+      return json(req, { ok: true, leads: d.leads, held: d.held, notes_ok: d.notesOk, counts: { total: d.leads.length, high, low: d.leads.length - high, held: d.held.length }, refreshedAt: d.refreshedAt });
     }
     return json(req, { ok: false, error: "not found" }, 404);
   } catch (e) {

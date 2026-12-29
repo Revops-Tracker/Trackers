@@ -190,6 +190,10 @@
   @media (max-width: 840px) { .rtbc-hd { display: none; } .rtbc > summary { grid-template-columns: 1fr 1fr; } }
   .rtbp-tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--ink); }
   .rtbp-tag.late { background: #FBE3E0; color: #8B1F14; }
+  .rtbp-tag.hi { background: var(--accent); color: #fff; }
+  .trg-why { display: block; margin-top: 4px; font-size: 13px; }
+  .trg-opener { display: block; margin-top: 6px; font-size: 13px; font-style: italic; color: var(--ink); }
+  .trg-tel { white-space: nowrap; }
   .rtbp-tag.ok { background: #DDF3E4; color: #17602F; }
   .rtbp-snz > summary { display: inline-block; list-style: none; cursor: pointer; margin-top: 4px; font-size: 13px; font-weight: 600; padding: 4px 12px; border: 1px solid var(--accent); border-radius: 6px; color: var(--accent); background: transparent; }
   .rtbp-snz > summary::-webkit-details-marker { display: none; }
@@ -225,7 +229,7 @@
   try { active = sessionStorage.getItem('bdr-active-tab') || 'summary'; } catch (err) {}
   function remember(id) { try { sessionStorage.setItem('bdr-active-tab', id); } catch (err) {} }
   // 12-10: tabs inside a rep's screen; remembered per browser; #<first name>/<tab> links straight to one
-  var RTABS = [['today', 'Today'], ['rtb', 'RTB leads'], ['month', 'My month'], ['lists', 'Lists & planner'], ['settings', 'Settings']];
+  var RTABS = [['today', 'Today'], ['rtb', 'RTB leads'], ['trigger', 'Trigger leads'], ['month', 'My month'], ['lists', 'Lists & planner'], ['settings', 'Settings']];
   var rtab = 'today', rtabHash = null;
   try { rtab = localStorage.getItem('bdr-rep-tab') || 'today'; } catch (err) {}
   (function () { var m = /^#([a-z]+)(?:\/([a-z]+))?$/i.exec(location.hash || ''); if (m) rtabHash = [m[1].toLowerCase(), (m[2] || '').toLowerCase()]; })();
@@ -877,7 +881,7 @@
       + "<div class='recon' id='e-recon'></div>"
       + "<div class='row' style='justify-content:flex-end'><button class='btn' id='e-save'>Save day</button></div>"
       + "<p class='hint'>Dials, connects, conversations and meetings come straight off your Nooks dialing report &mdash; conversations use the 30-second threshold. The outcome boxes split those connects the way you dispositioned them in HubSpot. <strong>MR</strong> sits outside the split &mdash; a rebooked meeting is not a new discovery booked, we just count them. Do Not Contact and Wrong Number are not tracked. Backfill any day: pick a past date or click a row in the month log. Re-saving a date overwrites it.</p></div>"
-      + "</div><div id='rtbTop'></div></div></section>"
+      + "</div><div id='rtbTop'></div><div id='trigTop'></div></div></section>"
       + "<section class='pane' data-pane='settings'><div class='cols'><div>"
 
       + "<div class='card'><h2>Your rates &mdash; you set these</h2>"
@@ -905,7 +909,7 @@
       + '</tbody></table></div>'
       + "<p class='hint'>Commit is what you promised that morning &mdash; green when the day's dials met it, red when they did not. Click any row to load that day into the form, including empty ones to backfill.</p></div>"
 
-      + "</div></section><section class='pane' data-pane='rtb' id='paneRtb'></section><section class='pane' data-pane='lists' id='paneLists'></section>";
+      + "</div></section><section class='pane' data-pane='rtb' id='paneRtb'></section><section class='pane' data-pane='trigger' id='paneTrig'></section><section class='pane' data-pane='lists' id='paneLists'></section>";
 
     // ---- reconciliation: do the outcomes account for the connects? -------
     function recon() {
@@ -1580,6 +1584,100 @@
       + '<p class="hint">Leads with no contact on the deal and none TVL verified are on the RevOps L10 Review Panel under Missed RTB hits.</p></div>';
   }
 
+  // ---- Trigger leads (12-29): contacts tagged with Contact. Trigger Lead Source in HubSpot (Facebook groups, competitor LinkedIn posts) ----
+  // Read-only view of the HubSpot marker behind the "Trigger Leads" lists (RevOps 20564, Brandon 20567, Issa 20568). Served by bdr-trigger-leads.
+  var trig = null, trigErr = '', trigLoading = false, trigT = 'all', trigS = 'all';
+  var TRIG_SRC = { 'Facebook-MSP1M+': 'Facebook group: 1M+ MSP owners', 'Facebook-itmspbog': 'Facebook group: IT & MSP Business Owners', 'LinkedIn-competitor': 'LinkedIn: engaged with a competitor' };
+  function trigLoad() {
+    if (trigLoading) return;
+    trigLoading = true;
+    var base = ((window.JF_CONFIG || {}).API_BASE || '').replace(/\/jf-sso$/, '/bdr-trigger-leads');
+    var tok = ''; try { tok = localStorage.getItem('jf_token') || ''; } catch (err) {}
+    fetch(base + '/leads', { headers: { Authorization: 'Bearer ' + tok }, cache: 'no-store' })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok || j.ok === false) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); })
+      .then(function (j) { trig = j; trigErr = ''; })
+      .catch(function (e) { trigErr = e.message; if (!trig) trig = { leads: [], counts: null }; })
+      .then(function () { trigLoading = false; render(); });
+  }
+  // a trigger lead with no phone (the enrichment found none) is not callable, so it is not shown at all
+  function trigCallable(l) { return !!(l.phone && String(l.phone).replace(/\D/g, '').length >= 7); }
+  function trigMine(who) { var f = function (n) { return String(n || '').split(' ')[0].toLowerCase(); }; return ((trig && trig.leads) || []).filter(function (l) { return trigCallable(l) && f(l.owner_name) === f(who); }); }
+  function trigHigh(l) { return /high/i.test(l.tier || ''); }
+  // what the person did, so the BDR knows why this contact is here
+  function trigWhy(l) {
+    var s = l.source || '';
+    if (/msp1m|1M\+/i.test(s)) return 'Confirmed $1M+ revenue MSP owner';
+    if (/^Facebook/i.test(s)) return trigHigh(l) ? 'Asked for help in the group' : '';
+    if (/^LinkedIn/i.test(s)) return 'Engaged with a competitor\u2019s LinkedIn post';
+    return trigHigh(l) ? 'High-intent trigger' : 'Trigger lead';
+  }
+  // never contacted first, then the longest since a touch; the high-intent block always sits above the low-intent one
+  function trigSort(a, b) {
+    var ah = trigHigh(a) ? 0 : 1, bh = trigHigh(b) ? 0 : 1;
+    if (ah !== bh) return ah - bh;
+    var ac = a.last_contacted ? Date.parse(a.last_contacted) : 0, bc = b.last_contacted ? Date.parse(b.last_contacted) : 0;
+    return ac - bc || String(a.name).localeCompare(String(b.name));
+  }
+  function trigTouch(l, today) {
+    if (!l.last_contacted) return '<span class="rtbp-tag late">Never contacted</span>';
+    var d = rtbDays(iso(new Date(l.last_contacted)), today);
+    return '<span class="rtbp-tag">' + (d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago') + '</span><small>Last contacted ' + shortDate(parse(iso(new Date(l.last_contacted)))) + '</small>';
+  }
+  function renderTrigTop(host, who) {
+    if (!host) return;
+    var mine = trig ? trigMine(who) : [];
+    if (!trig || !mine.length) { host.innerHTML = ''; return; }
+    var hi = mine.filter(trigHigh).length, never = mine.filter(function (l) { return !l.last_contacted; }).length;
+    host.innerHTML = '<div class="card" style="margin-top:20px"><h2>Trigger leads</h2>'
+      + '<p class="hint" style="margin:0">' + mine.length + ' lead' + (mine.length === 1 ? '' : 's') + ' from a Facebook group or a competitor post'
+      + (hi ? ' &middot; <b>' + hi + ' high intent</b>' : '') + (never ? ' &middot; ' + never + ' never contacted' : '') + '. '
+      + '<a href="#" data-rtab="trigger">See them &rarr;</a></p></div>';
+    var go = host.querySelector('[data-rtab]'); if (go) go.onclick = function (e) { e.preventDefault(); rtabGo('trigger'); };
+  }
+  function renderTrig(host, mode, who) {
+    if (!host) return;
+    var v = document.createElement('div');
+    v.style.marginTop = '20px';
+    host.appendChild(v);
+    if (!trig) { v.innerHTML = '<div class="card"><h2 style="margin:0 0 6px">Trigger leads</h2><p class="hint">Loading&hellip;</p></div>'; trigLoad(); return; }
+    var today = iso(new Date());
+    var all = mode === 'rep' ? trigMine(who) : trig.leads.filter(trigCallable);
+    var sources = []; all.forEach(function (l) { if (l.source && sources.indexOf(l.source) < 0) sources.push(l.source); });
+    if (trigS !== 'all' && sources.indexOf(trigS) < 0) trigS = 'all';
+    var inSrc = all.filter(function (l) { return trigS === 'all' || l.source === trigS; });
+    var hiAll = inSrc.filter(trigHigh), loAll = inSrc.filter(function (l) { return !trigHigh(l); });
+    var list = (trigT === 'high' ? hiAll : trigT === 'low' ? loAll : inSrc).slice().sort(trigSort);
+    var tierBar = '<div class="rtbf" role="group" aria-label="Intent">' + [['all', 'All', inSrc.length], ['high', 'High intent', hiAll.length], ['low', 'Low intent', loAll.length]].map(function (f) {
+      return '<button type="button" class="tab' + (f[0] === trigT ? ' active' : '') + '" data-trgt="' + f[0] + '">' + f[1] + ' <b>' + f[2] + '</b></button>'; }).join('') + '</div>';
+    var srcBar = sources.length > 1 ? '<div class="rtbf" role="group" aria-label="Source">' + [['all', 'All sources']].concat(sources.map(function (s) { return [s, TRIG_SRC[s] || s]; })).map(function (f) {
+      return '<button type="button" class="tab' + (f[0] === trigS ? ' active' : '') + '" data-trgs="' + esc(f[0]) + '">' + esc(f[1]) + '</button>'; }).join('') + '</div>' : '';
+    var head = '<div class="rtbp-row hd"><div>Contact</div><div>Company</div><div>Why it is here</div><div>Last contacted</div></div>';
+    function row(l) {
+      var tel = l.phone ? '<a class="trg-tel" href="tel:' + esc(String(l.phone).replace(/[^\d+]/g, '')) + '">' + esc(l.phone) + '</a>' : '<small>no phone on file</small>';
+      return '<div class="rtbp-row"><div><a href="' + RTB_HS + '0-1/' + esc(l.contact_id) + '" target="_blank" rel="noopener" style="font-weight:600">' + esc(l.name) + '</a>'
+        + (l.title ? '<small>' + esc(l.title) + '</small>' : '') + '<small>' + tel + '</small></div>'
+        + '<div>' + (l.company_id ? '<a href="' + RTB_HS + '0-2/' + esc(l.company_id) + '" target="_blank" rel="noopener">' + esc(l.company_name || l.domain || 'Company') + '</a>' : esc(l.company_name || '')) + (l.domain ? '<small>' + esc(l.domain) + '</small>' : '') + '</div>'
+        + '<div><span class="rtbp-tag' + (trigHigh(l) ? ' hi' : '') + '">' + (trigHigh(l) ? 'High intent' : 'Low intent') + '</span>'
+        + (trigWhy(l) ? '<span class="trg-why">' + esc(trigWhy(l)) + '</span>' : '') + '<small>' + esc(TRIG_SRC[l.source] || l.source || '') + '</small>'
+        + (l.opener ? '<span class="trg-opener">\u201c' + esc(l.opener) + '\u201d</span>' : '') + '</div>'
+        + '<div>' + trigTouch(l, today) + (mode === 'team' && l.owner_name ? '<small>' + esc(l.owner_name.split(' ')[0]) + '</small>' : '') + '</div></div>';
+    }
+    var never = inSrc.filter(function (l) { return !l.last_contacted; }).length;
+    var body;
+    if (!list.length) body = '<p class="hint">' + (all.length ? 'Nothing in this view.' : 'No trigger leads assigned to you right now.') + '</p>';
+    else if (trigT === 'all' && hiAll.length && loAll.length) {
+      body = '<div class="subhead">High intent (' + hiAll.length + ')</div>' + head + hiAll.slice().sort(trigSort).map(row).join('')
+        + '<div class="subhead" style="margin-top:16px">Low intent (' + loAll.length + ')</div>' + head + loAll.slice().sort(trigSort).map(row).join('');
+    } else body = head + list.map(row).join('');
+    v.innerHTML = '<div class="card"><h2 style="margin:0 0 4px">Trigger leads</h2>'
+      + '<p class="hint" style="margin:0 0 10px">Owners we found because of something they did: a post or comment in a Facebook group, or engaging with a competitor on LinkedIn. They are on your HubSpot \u201cTrigger Leads\u201d list. High intent means they asked for help; call those first. Never contacted shows first inside each block, then whoever has gone longest without a touch.</p>'
+      + (trigErr ? '<p class="hint" style="color:#B3261E">Could not refresh: ' + esc(trigErr) + '</p>' : '')
+      + '<p class="hint" style="margin:0 0 8px"><b>' + all.length + '</b> trigger lead' + (all.length === 1 ? '' : 's') + ' &middot; <b>' + never + '</b> never contacted</p>'
+      + tierBar + srcBar + body + '</div>';
+    v.querySelectorAll('[data-trgt]').forEach(function (b) { b.onclick = function () { trigT = b.getAttribute('data-trgt'); render(); }; });
+    v.querySelectorAll('[data-trgs]').forEach(function (b) { b.onclick = function () { trigS = b.getAttribute('data-trgs'); render(); }; });
+  }
+
   function renderOdds(host, mode, who) {
     var v = document.createElement('div');
     v.style.marginTop = '20px';
@@ -1718,6 +1816,8 @@
       var pR = document.getElementById('paneRtb'), pL = document.getElementById('paneLists');
       try { renderRtb(pR, 'rep', active); } catch (e) { console.error('RTB panel', e); }
       try { renderRtbTop(document.getElementById('rtbTop'), active); } catch (e) { console.error('RTB top', e); }
+      try { renderTrig(document.getElementById('paneTrig'), 'rep', active); } catch (e) { console.error('Trigger leads', e); }
+      try { renderTrigTop(document.getElementById('trigTop'), active); } catch (e) { console.error('Trigger top', e); }
       renderOdds(pL, 'rep', active); renderLists(pL, 'rep', active);
       v.querySelectorAll('[data-rtab]').forEach(function (b) { b.onclick = function () { rtabGo(b.getAttribute('data-rtab')); }; });
       rtabGo(rtab, true);

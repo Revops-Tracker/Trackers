@@ -192,8 +192,8 @@
   .rtbp-tag.late { background: #FBE3E0; color: #8B1F14; }
   .rtbp-tag.hi { background: var(--accent); color: #fff; }
   .trg-why { display: block; margin-top: 4px; font-size: 13px; }
-  .trg-deal { display: block; margin-top: 6px; font-size: 13px; font-weight: 600; }
-  .trg-deal em { font-style: normal; font-weight: 400; color: var(--muted, #6b6b6b); }
+  .trg-deal { display: block; margin-top: 8px; font-size: 16px; font-weight: 700; line-height: 1.35; }
+  .trg-deal em { display: block; font-style: normal; font-weight: 600; font-size: 15px; margin-top: 2px; }
   .trg-post { display: block; margin-top: 4px; font-size: 13px; font-style: italic; line-height: 1.4; }
   .trg-det { margin-top: 6px; font-size: 12.5px; }
   .trg-det > summary { cursor: pointer; color: var(--accent); font-weight: 600; list-style: none; }
@@ -1665,7 +1665,7 @@
         + '<div><span class="rtbp-tag' + (trigHigh(l) ? ' hi' : '') + '">' + (trigHigh(l) ? 'High intent' : 'Low intent') + '</span>'
         + (l.held || l.open_deal ? ' <span class="rtbp-tag late">Open deal</span>' : '')
         + (trigWhy(l) ? '<span class="trg-why">' + esc(trigWhy(l)) + '</span>' : '') + '<small>' + esc(TRIG_SRC[l.source] || l.source || '') + '</small>'
-        + (l.deal ? '<span class="trg-deal">Deal: ' + esc([l.deal.stage, l.deal.amount].filter(Boolean).join(' \u00b7 ') || l.deal.name) + (l.deal.updated ? ' <em>updated ' + esc(shortDate(parse(l.deal.updated))) + '</em>' : '') + '</span>' : '')
+        + (l.deal ? '<span class="trg-deal">In an open deal' + ((l.deal.stage || l.deal.name) ? ': ' + esc(l.deal.stage || l.deal.name) : '') + (l.deal.updated ? '<em>Last touch ' + esc(shortDate(parse(l.deal.updated))) + ' (' + rtbDays(l.deal.updated, today) + ' days ago)</em>' : '') + '</span>' : '')
         + (l.post ? '<span class="trg-post">\u201c' + esc(l.post) + '\u201d</span>' : '')
         + (l.note ? '<details class="trg-det"><summary>Full note</summary><div>' + esc(l.note).replace(/\n/g, '<br>') + '</div></details>' : '')
         + (l.opener ? '<span class="trg-opener">\u201c' + esc(l.opener) + '\u201d</span>' : '') + '</div>'

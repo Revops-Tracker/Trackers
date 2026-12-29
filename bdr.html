@@ -1586,7 +1586,7 @@
 
   // ---- Trigger leads (12-29): contacts tagged with Contact. Trigger Lead Source in HubSpot (Facebook groups, competitor LinkedIn posts) ----
   // Read-only view of the HubSpot marker behind the "Trigger Leads" lists (RevOps 20564, Brandon 20567, Issa 20568). Served by bdr-trigger-leads.
-  var trig = null, trigErr = '', trigLoading = false, trigT = 'all', trigS = 'all';
+  var trig = null, trigErr = '', trigLoading = false, trigT = 'all';
   var TRIG_SRC = { 'Facebook-MSP1M+': 'Facebook group: 1M+ MSP owners', 'Facebook-itmspbog': 'Facebook group: IT & MSP Business Owners', 'LinkedIn-competitor': 'LinkedIn: engaged with a competitor' };
   function trigLoad() {
     if (trigLoading) return;
@@ -1642,15 +1642,11 @@
     if (!trig) { v.innerHTML = '<div class="card"><h2 style="margin:0 0 6px">Trigger leads</h2><p class="hint">Loading&hellip;</p></div>'; trigLoad(); return; }
     var today = iso(new Date());
     var all = mode === 'rep' ? trigMine(who) : trig.leads.filter(trigCallable);
-    var sources = []; all.forEach(function (l) { if (l.source && sources.indexOf(l.source) < 0) sources.push(l.source); });
-    if (trigS !== 'all' && sources.indexOf(trigS) < 0) trigS = 'all';
-    var inSrc = all.filter(function (l) { return trigS === 'all' || l.source === trigS; });
+    var inSrc = all;
     var hiAll = inSrc.filter(trigHigh), loAll = inSrc.filter(function (l) { return !trigHigh(l); });
     var list = (trigT === 'high' ? hiAll : trigT === 'low' ? loAll : inSrc).slice().sort(trigSort);
     var tierBar = '<div class="rtbf" role="group" aria-label="Intent">' + [['all', 'All', inSrc.length], ['high', 'High intent', hiAll.length], ['low', 'Low intent', loAll.length]].map(function (f) {
       return '<button type="button" class="tab' + (f[0] === trigT ? ' active' : '') + '" data-trgt="' + f[0] + '">' + f[1] + ' <b>' + f[2] + '</b></button>'; }).join('') + '</div>';
-    var srcBar = sources.length > 1 ? '<div class="rtbf" role="group" aria-label="Source">' + [['all', 'All sources']].concat(sources.map(function (s) { return [s, TRIG_SRC[s] || s]; })).map(function (f) {
-      return '<button type="button" class="tab' + (f[0] === trigS ? ' active' : '') + '" data-trgs="' + esc(f[0]) + '">' + esc(f[1]) + '</button>'; }).join('') + '</div>' : '';
     var head = '<div class="rtbp-row hd"><div>Contact</div><div>Company</div><div>Why it is here</div><div>Last contacted</div></div>';
     function row(l) {
       var tel = l.phone ? '<a class="trg-tel" href="tel:' + esc(String(l.phone).replace(/[^\d+]/g, '')) + '">' + esc(l.phone) + '</a>' : '<small>no phone on file</small>';
@@ -1673,9 +1669,8 @@
       + '<p class="hint" style="margin:0 0 10px">Owners we found because of something they did: a post or comment in a Facebook group, or engaging with a competitor on LinkedIn. They are on your HubSpot \u201cTrigger Leads\u201d list. High intent means they asked for help; call those first. Never contacted shows first inside each block, then whoever has gone longest without a touch.</p>'
       + (trigErr ? '<p class="hint" style="color:#B3261E">Could not refresh: ' + esc(trigErr) + '</p>' : '')
       + '<p class="hint" style="margin:0 0 8px"><b>' + all.length + '</b> trigger lead' + (all.length === 1 ? '' : 's') + ' &middot; <b>' + never + '</b> never contacted</p>'
-      + tierBar + srcBar + body + '</div>';
+      + tierBar + body + '</div>';
     v.querySelectorAll('[data-trgt]').forEach(function (b) { b.onclick = function () { trigT = b.getAttribute('data-trgt'); render(); }; });
-    v.querySelectorAll('[data-trgs]').forEach(function (b) { b.onclick = function () { trigS = b.getAttribute('data-trgs'); render(); }; });
   }
 
   function renderOdds(host, mode, who) {

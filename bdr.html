@@ -194,7 +194,8 @@
   .trg-why { display: block; margin-top: 4px; font-size: 13px; }
   .trg-deal { display: block; margin-top: 8px; font-size: 16px; font-weight: 700; line-height: 1.35; }
   .trg-deal em { display: block; font-style: normal; font-weight: 600; font-size: 15px; margin-top: 2px; }
-  .trg-post { display: block; margin-top: 4px; font-size: 13px; font-style: italic; line-height: 1.4; }
+  .trg-post { display: block; margin-top: 6px; font-size: 13px; font-style: italic; line-height: 1.4; }
+  .trg-post b { display: block; font-style: normal; font-weight: 700; margin-bottom: 1px; }
   .trg-det { margin-top: 6px; font-size: 12.5px; }
   .trg-det > summary { cursor: pointer; color: var(--accent); font-weight: 600; list-style: none; }
   .trg-det > summary::-webkit-details-marker { display: none; }
@@ -1666,7 +1667,7 @@
         + (l.held || l.open_deal ? ' <span class="rtbp-tag late">Open deal</span>' : '')
         + (trigWhy(l) ? '<span class="trg-why">' + esc(trigWhy(l)) + '</span>' : '') + '<small>' + esc(TRIG_SRC[l.source] || l.source || '') + '</small>'
         + (l.deal ? '<span class="trg-deal">In an open deal' + ((l.deal.stage || l.deal.name) ? ': ' + esc(l.deal.stage || l.deal.name) : '') + (l.deal.updated ? '<em>Last touch ' + esc(shortDate(parse(l.deal.updated))) + ' (' + rtbDays(l.deal.updated, today) + ' days ago)</em>' : '') + '</span>' : '')
-        + (l.post ? '<span class="trg-post">\u201c' + esc(l.post) + '\u201d</span>' : '')
+        + (l.post ? '<span class="trg-post"><b>What they posted:</b> \u201c' + esc(l.post) + '\u201d</span>' : '')
         + (l.note ? '<details class="trg-det"><summary>Full note</summary><div>' + esc(l.note).replace(/\n/g, '<br>') + '</div></details>' : '')
         + (l.opener ? '<span class="trg-opener">\u201c' + esc(l.opener) + '\u201d</span>' : '') + '</div>'
         + '<div>' + trigTouch(l, today) + (mode === 'team' && l.owner_name ? '<small>' + esc(l.owner_name.split(' ')[0]) + '</small>' : '') + '</div></div>';
